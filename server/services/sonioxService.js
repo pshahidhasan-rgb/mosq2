@@ -46,7 +46,7 @@ try {
 const PARTIAL_THROTTLE_MS = 60;
 const KEEPALIVE_MS = 5000;
 const MAX_QUEUE_BYTES = 16000 * 2 * 15; // 15 seconds of 16kHz 16-bit PCM (480,000 bytes)
-const SENTENCE_END = /[.!?؟。！？۔]\s*/g; // Sentence punctuation (incl. Arabic ؟, Urdu ۔, Chinese 。！？)
+const SENTENCE_END = /[.!?؟。！？۔।]\s*/g; // Sentence punctuation (incl. Arabic ؟, Urdu ۔, Bengali ।, Chinese 。！？)
 const CLAUSE_END = /[,،;؛]\s*/g; // Clause/Du'a comma boundary when reciting continuously
 const MAX_SEGMENT_CHARS = 120; // Compact card-friendly cap for continuous speech without punctuation
 const MAX_CONCURRENT_GATES = parseInt(process.env.SONIOX_MAX_CONCURRENT_STREAMS || '5', 10);
@@ -98,6 +98,41 @@ function isSpecialToken(text) {
   return t === '<end>' || t === '<fin>' || /^<.*>$/.test(t);
 }
 
+/**
+ * Normalize transcript text for cross-gate alignment (strips diacritics, punctuation, case).
+ */
+function normalizeUtteranceText(str) {
+  if (!str || typeof str !== 'string') return '';
+  return str
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+    .replace(/[إأآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isSameSpokenUtterance(normA, normB) {
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  const minLen = Math.min(normA.length, normB.length);
+  const maxLen = Math.max(normA.length, normB.length);
+  if (minLen >= 8 && (normA.includes(normB) || normB.includes(normA)) && (minLen / maxLen) >= 0.72) {
+    return true;
+  }
+  const wordsA = normA.split(' ').filter(Boolean);
+  const wordsB = normB.split(' ').filter(Boolean);
+  if (wordsA.length < 2 || wordsB.length < 2) return false;
+  const setB = new Set(wordsB);
+  let shared = 0;
+  for (const w of wordsA) {
+    if (setB.has(w)) shared++;
+  }
+  return (shared / Math.max(wordsA.length, wordsB.length)) >= 0.75;
+}
+
 class SonioxGateManager extends EventEmitter {
   constructor(apiKey = process.env.SONIOX_API_KEY) {
     super();
@@ -112,6 +147,8 @@ class SonioxGateManager extends EventEmitter {
     this.sessionSourceLanguages = new Map();
     // Key format: "${sessionId}" -> monotonic sequence counter
     this.sessionSequences = new Map();
+    // Key format: "${sessionId}" -> Array<{ seq, normOr, normTr, gatesCommitted: Set, ts }>
+    this.sessionCanonicalLog = new Map();
     this.isRateLimited = false;
     this.rateLimitedUntil = 0;
     this.gateGenerationCounter = 0;
@@ -226,6 +263,13 @@ class SonioxGateManager extends EventEmitter {
     const next = (this.sessionSequences.get(sid) || 0) + 1;
     this.sessionSequences.set(sid, next);
     return next;
+  }
+
+  hasActiveGate(sessionId, lang) {
+    if (!this.isOperational || !sessionId || !lang) return false;
+    const sonioxLang = SONIOX_LANG_MAP[lang] || lang;
+    const gate = this.activeGates.get(`${sessionId}:${sonioxLang}`);
+    return Boolean(gate && !gate.closing && (gate.status === 'open' || gate.status === 'connecting'));
   }
 
   getSourceLanguage(sessionId) {
@@ -964,13 +1008,77 @@ class SonioxGateManager extends EventEmitter {
     }
   }
 
+  /**
+   * Assign a canonical per-utterance seq across all active Soniox gates of a session so
+   * multiple language streams hearing the exact same audio share one seq instead of multiplying into N cards.
+   */
+  resolveCommitSeq(gate, translated, arabic) {
+    const sid = gate.sessionId || 'default';
+    if (!this.sessionCanonicalLog) this.sessionCanonicalLog = new Map();
+    let log = this.sessionCanonicalLog.get(sid);
+    if (!log) {
+      log = [];
+      this.sessionCanonicalLog.set(sid, log);
+    }
+
+    const normOr = normalizeUtteranceText(arabic);
+    const normTr = normalizeUtteranceText(translated);
+    const now = Date.now();
+
+    // Match earliest recent utterance (in chronological order) committed by a DIFFERENT gate of the same session
+    for (let i = 0; i < log.length; i++) {
+      const entry = log[i];
+      if (now - entry.ts > 15000) continue;
+      if (entry.gatesCommitted.has(gate.lang)) continue;
+      const matchOr = normOr && entry.normOr && isSameSpokenUtterance(entry.normOr, normOr);
+      const matchTr = !normOr && !entry.normOr && normTr && entry.normTr && isSameSpokenUtterance(entry.normTr, normTr);
+      if (matchOr || matchTr) {
+        entry.gatesCommitted.add(gate.lang);
+        entry.ts = now;
+        return entry.seq;
+      }
+    }
+
+    const seq = this.nextSessionSeq(sid);
+    log.push({
+      seq,
+      normOr,
+      normTr,
+      gatesCommitted: new Set([gate.lang]),
+      ts: now
+    });
+    if (log.length > 24) log.shift();
+    return seq;
+  }
+
+  resolvePartialSeq(gate, originalFull, translatedFull) {
+    const sid = gate.sessionId || 'default';
+    const log = this.sessionCanonicalLog ? this.sessionCanonicalLog.get(sid) : null;
+    if (log && log.length > 0) {
+      const normOr = normalizeUtteranceText(originalFull);
+      const normTr = normalizeUtteranceText(translatedFull);
+      const now = Date.now();
+      for (let i = 0; i < log.length; i++) {
+        const entry = log[i];
+        if (now - entry.ts > 15000) continue;
+        if (entry.gatesCommitted.has(gate.lang)) continue;
+        const matchOr = normOr && entry.normOr && isSameSpokenUtterance(entry.normOr, normOr);
+        const matchTr = !normOr && !entry.normOr && normTr && entry.normTr && isSameSpokenUtterance(entry.normTr, normTr);
+        if (matchOr || matchTr) {
+          return entry.seq;
+        }
+      }
+    }
+    return (this.getSessionSeq(sid) || gate.seq) + 1;
+  }
+
   emitCommit(gate, translated, arabic, reason = 'sentence') {
     translated = (translated || '').trim();
     arabic = (arabic || '').trim();
     if (!translated && !arabic) return;
 
-    const seq = this.nextSessionSeq(gate.sessionId);
-    gate.seq = seq;
+    const seq = this.resolveCommitSeq(gate, translated, arabic);
+    gate.seq = Math.max(gate.seq || 0, seq);
     const ts = new Date().toISOString();
 
     const targets = (gate.subLanguages && gate.subLanguages.size > 0)
@@ -1040,7 +1148,7 @@ class SonioxGateManager extends EventEmitter {
         ? Array.from(gate.subLanguages)
         : [gate.lang];
 
-      const targetSeq = (this.getSessionSeq(gate.sessionId) || gate.seq) + 1;
+      const targetSeq = this.resolvePartialSeq(gate, originalFull, translatedFull);
 
       for (const subLang of targets) {
         let subTranslatedFull = translatedFull;

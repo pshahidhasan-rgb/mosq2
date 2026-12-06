@@ -572,6 +572,31 @@
     return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text || '');
   }
 
+  function safeNormalizeMatch(str) {
+    if (!str || typeof str !== 'string') return '';
+    return safeTrim(str.toLowerCase())
+      .replace(/[\u064B-\u065F\u0670.,!?؟،؛"'\-]+/g, ' ')
+      .replace(/\s+/g, ' ');
+  }
+
+  function adoptOrphanStreamingElement(feed, targetEl, seqKey, normalizedNewText) {
+    if (!feed || !normalizedNewText || normalizedNewText.length < 4) return targetEl;
+    if (targetEl) return targetEl;
+    var candidates = feed.querySelectorAll('.para-item.current');
+    for (var i = 0; i < candidates.length; i++) {
+      var cand = candidates[i];
+      var isStreaming = cand.className.indexOf('streaming') !== -1;
+      var hasNoSeq = !cand.getAttribute('data-seq');
+      if (!isStreaming && !hasNoSeq) continue;
+      var existingNorm = safeNormalizeMatch(cand.textContent);
+      if (existingNorm && (existingNorm === normalizedNewText || normalizedNewText.indexOf(existingNorm) === 0 || existingNorm.indexOf(normalizedNewText) === 0)) {
+        if (seqKey) cand.setAttribute('data-seq', seqKey);
+        return cand;
+      }
+    }
+    return null;
+  }
+
   function isRawArabicLeak(str) {
     if (!str || typeof str !== 'string') return false;
     var arabicCount = 0;
@@ -971,8 +996,10 @@
       return;
     }
 
-    var arabicMatch = currentArabic && arabic && safeTrim(currentArabic.textContent) === safeTrim(arabic);
-    var transMatch = currentTrans && displayTrans && safeTrim(currentTrans.textContent) === safeTrim(displayTrans);
+    var normArabicIn = safeNormalizeMatch(arabic);
+    var normTransIn = safeNormalizeMatch(displayTrans);
+    var arabicMatch = currentArabic && normArabicIn && safeNormalizeMatch(currentArabic.textContent) === normArabicIn;
+    var transMatch = currentTrans && normTransIn && safeNormalizeMatch(currentTrans.textContent) === normTransIn;
     if (arabicMatch || transMatch) {
       if (seqKey) {
         if (currentArabic) currentArabic.setAttribute('data-seq', seqKey);
@@ -1019,6 +1046,9 @@
       var currentArabic = null;
       if (seqKey) {
         currentArabic = arabicFeed.querySelector('[data-seq="' + seqKey + '"]');
+      }
+      if (!currentArabic && isFinal) {
+        currentArabic = adoptOrphanStreamingElement(arabicFeed, null, seqKey, safeNormalizeMatch(sourceContent));
       }
       if (!currentArabic) {
         currentArabic = arabicFeed.querySelector('.para-item.current.streaming');
@@ -1100,6 +1130,9 @@
       var currentTrans = null;
       if (seqKey) {
         currentTrans = transFeed.querySelector('[data-seq="' + seqKey + '"]');
+      }
+      if (!currentTrans && isFinal) {
+        currentTrans = adoptOrphanStreamingElement(transFeed, null, seqKey, safeNormalizeMatch(transContent));
       }
       if (!currentTrans) {
         currentTrans = transFeed.querySelector('.para-item.current.streaming');

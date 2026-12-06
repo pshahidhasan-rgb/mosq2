@@ -55,6 +55,7 @@ let liveText = '';               // current provisional translation hypothesis (
 let liveOriginalText = '';       // current provisional original speech (e.g. Arabic Du'a)
 let lastLiveSeq = 0;
 let highestCommittedSeq = 0;
+let lastSonioxCommitAt = 0;
 let lastSyncTime = null;
 
 let ws = null;
@@ -656,6 +657,9 @@ function commitSentence(data) {
   segments.set(key, seg);
   if (data.seq && data.seq > highestCommittedSeq) {
     highestCommittedSeq = data.seq;
+    lastSonioxCommitAt = Date.now();
+  } else if (data.seq) {
+    lastSonioxCommitAt = Date.now();
   }
 
   // Only clear live preview when finalizing the current (or latest) live sequence so delayed async
@@ -873,7 +877,23 @@ function connectWebSocket() {
         const rawKey = segKey(data);
         const key = (rawKey && keyAlias.get(rawKey)) || rawKey;
         if (!key || !segments.has(key)) {
-          commitSentence(data);
+          // Guard against un-sequenced fallback LIVE_SUBTITLE echoing a sentence Soniox just committed
+          let isRecentFallbackEcho = false;
+          if (!data.seq && (Date.now() - lastSonioxCommitAt < 7000)) {
+            const normOrig = normForCompare(data.arabic || '');
+            const normTr = normForCompare(pickText(data, currentLanguage) || '');
+            const recentSegs = Array.from(segments.values()).slice(-4);
+            isRecentFallbackEcho = recentSegs.some((s) => {
+              const sOrig = normForCompare(s.arabic || '');
+              const sTr = normForCompare(pickText(s, currentLanguage) || '');
+              const matchOrig = normOrig && sOrig && (normOrig === sOrig || (normOrig.length >= 8 && (sOrig.includes(normOrig) || normOrig.includes(sOrig))));
+              const matchTr = normTr && sTr && (normTr === sTr || (normTr.length >= 8 && (sTr.includes(normTr) || normTr.includes(sTr))));
+              return Boolean(matchOrig || matchTr);
+            });
+          }
+          if (!isRecentFallbackEcho) {
+            commitSentence(data);
+          }
         }
       }
     } catch (e) {}

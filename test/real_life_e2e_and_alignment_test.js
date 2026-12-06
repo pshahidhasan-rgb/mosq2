@@ -587,6 +587,107 @@ async function run() {
   assert.strictEqual(histCards[3].querySelector('.trans-card-translation').textContent, 'O Allah, liberate Bayt al-Maqdis, O Lord of the worlds.');
   console.log('  PASS: Mobile card system renders Khutbah + Jumu\'ah Du\'a cards line-by-line without losing Arabic or collapsing repetitions');
 
+  // 4d. Multi-gate canonical seq unification (3 gates hearing 1 utterance -> SAME seq=1; genuine repetition -> separate seqs)
+  const multiCommits = [];
+  const onMultiCommit = (ev) => {
+    if (ev.sessionId === 'test-multigate-dedup') multiCommits.push(ev);
+  };
+  sonioxService.on('commit', onMultiCommit);
+
+  const mkGate = (lang) => ({
+    gateKey: `test-multigate-dedup:${lang}`,
+    sessionId: 'test-multigate-dedup',
+    lang,
+    subLanguages: new Set([lang]),
+    stableTr: '',
+    liveTr: '',
+    stableOr: '',
+    liveOr: '',
+    lastSpokenLang: null,
+    emitTimer: null,
+    ws: null
+  });
+  const gEn = mkGate('en');
+  const gAr = mkGate('ar');
+  const gBn = mkGate('bn');
+
+  // Same single phrase heard simultaneously by 3 Soniox gates (en, ar, bn)
+  sonioxService.handleSonioxMessage(gEn, {
+    tokens: [
+      { text: 'أعوذ بالله من الشيطان الرجيم.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'I seek refuge in Allah from the accursed Satan.', language: 'en', translation_status: 'translation', is_final: true }
+    ]
+  });
+  // Before gAr finalizes, gAr partial must resolve to canonical seq=1 (NOT seq=2!)
+  assert.strictEqual(
+    sonioxService.resolvePartialSeq(gAr, 'أعوذ بالله من الشيطان الرجيم', 'أعوذ بالله من الشيطان الرجيم'),
+    1,
+    'Non-anchor gate partial must align to canonical seq=1 rather than creating orphan seq=2'
+  );
+  sonioxService.handleSonioxMessage(gAr, {
+    tokens: [
+      { text: 'أعوذ بالله من الشيطان الرجيم.', language: 'ar', translation_status: 'none', is_final: true }
+    ]
+  });
+  sonioxService.handleSonioxMessage(gBn, {
+    tokens: [
+      { text: 'أعوذ بالله من الشيطان الرجيم.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'আমি বিতাড়িত শয়তান থেকে আল্লাহর আশ্রয় প্রার্থনা করছি।', language: 'bn', translation_status: 'translation', is_final: true }
+    ]
+  });
+
+  // Now simulate GENUINE Imam repetition ("اللهم فك أسر بيت المقدس." twice) heard by both en & ar
+  sonioxService.handleSonioxMessage(gEn, {
+    tokens: [
+      { text: 'اللهم فك أسر بيت المقدس.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'O Allah, liberate Bayt al-Maqdis.', language: 'en', translation_status: 'translation', is_final: true }
+    ]
+  });
+  sonioxService.handleSonioxMessage(gEn, {
+    tokens: [
+      { text: 'اللهم فك أسر بيت المقدس.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'O Allah, liberate Bayt al-Maqdis.', language: 'en', translation_status: 'translation', is_final: true }
+    ]
+  });
+  sonioxService.handleSonioxMessage(gAr, {
+    tokens: [
+      { text: 'اللهم فك أسر بيت المقدس.', language: 'ar', translation_status: 'none', is_final: true }
+    ]
+  });
+
+  sonioxService.removeListener('commit', onMultiCommit);
+
+  const enSeqs = multiCommits.filter(c => c.lang === 'en').map(c => c.seq);
+  const arSeqs = multiCommits.filter(c => c.lang === 'ar').map(c => c.seq);
+  const bnSeqs = multiCommits.filter(c => c.lang === 'bn').map(c => c.seq);
+  assert.deepStrictEqual(enSeqs, [1, 2, 3], `Expected en seqs [1, 2, 3], got ${JSON.stringify(enSeqs)}`);
+  assert.deepStrictEqual(arSeqs, [1, 2], `Expected ar seqs [1, 2] aligned with en, got ${JSON.stringify(arSeqs)}`);
+  assert.deepStrictEqual(bnSeqs, [1], `Expected bn seq [1] aligned with en, got ${JSON.stringify(bnSeqs)}`);
+
+  // Verify admin.js suppresses Web Speech during normal pauses & checks isSonioxDegraded
+  const adminJsCode = fs.readFileSync(path.join(ROOT, 'public/admin.js'), 'utf8');
+  assert(!adminJsCode.includes('lastSonioxTokenTime < 3500'), 'admin.js must not re-enable Web Speech on 3.5s pause');
+  assert(adminJsCode.includes('isSonioxDegraded'), 'admin.js must track SONIOX_STATUS degradation explicitly');
+
+  // Verify TV Display (display.js VM) adopts un-sequenced LIVE_SUBTITLE when STREAMING_TOKEN arrives right after
+  const { windowMock: tvDupWin } = runDisplayJsInVm(displayJs);
+  const tvDupApi = tvDupWin.__tvDisplayTest;
+  tvDupApi.handleIncomingSpeech({
+    arabic: 'أعوذ بالله من الشيطان الرجيم',
+    translations: { en: 'I seek refuge in Allah from the accursed Satan' }
+  }, true);
+  tvDupApi.handleStreamingToken({
+    lang: 'en',
+    seq: 77,
+    isReplacement: true,
+    isFinal: true,
+    originalFull: 'أعوذ بالله من الشيطان الرجيم.',
+    translatedFull: 'I seek refuge in Allah from the accursed Satan.'
+  });
+  assert.strictEqual(tvDupWin.__els.arabicFeed.children.length, 1, 'TV Arabic column must not duplicate LIVE_SUBTITLE + STREAMING_TOKEN');
+  assert.strictEqual(tvDupWin.__els.transFeed.children.length, 1, 'TV Translation column must not duplicate LIVE_SUBTITLE + STREAMING_TOKEN');
+  console.log('  PASS: Multi-gate 3-stream seq alignment, repetition preservation, & hybrid fallback dedup verified');
+
   // 5. Live HTTP + WebSocket server test for tvTextAlign, tvScreenMode & mobile attendee WS stream
   const serverProc = fork(path.join(ROOT, 'server/index.js'), [], {
     env: { ...process.env, PORT: String(TEST_PORT), NODE_ENV: 'test' },
@@ -613,6 +714,21 @@ async function run() {
 
     const startRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/start`, {});
     assert.strictEqual(startRes.status, 200);
+
+    // Check browser_mic fallback suppression when publisher lease is active and Soniox is configured
+    const statusRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/status`);
+    if (statusRes.data && statusRes.data.providers && statusRes.data.providers.sonioxConfigured) {
+      await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/publisher-lease`, {
+        active: true,
+        leaseDurationMs: 10000
+      });
+      const supRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/inject-text`, {
+        text: 'أعوذ بالله من الشيطان الرجيم',
+        source: 'browser_mic'
+      });
+      assert.strictEqual(supRes.status, 200);
+      assert.strictEqual(supRes.data.suppressed, true, 'browser_mic must be suppressed while publisher is active and Soniox is healthy');
+    }
 
     const tvMessages = [];
     tvWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=${encodeURIComponent(createdSessionId)}&role=tv&lang=en`);

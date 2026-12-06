@@ -98,6 +98,19 @@ async function processTranscript({ text, isFinal, source, sessionId }) {
     return null;
   }
 
+  // Prevent fallback browser_mic from duplicating a phrase Soniox just committed within 6 seconds
+  if (source === 'browser_mic' && session._recentSonioxTexts) {
+    const normIn = cleanArabic.toLowerCase().replace(/[\u064B-\u065F\u0670.,!?؟،؛\s]+/g, ' ').trim();
+    const now = Date.now();
+    const recentlyHandled = session._recentSonioxTexts.some(
+      r => (now - r.ts < 6000) && r.norm && (r.norm === normIn || (normIn.length >= 8 && (r.norm.includes(normIn) || normIn.includes(r.norm))))
+    );
+    if (recentlyHandled) {
+      console.log(`[Dedup] Skipping fallback browser_mic duplicate of recent Soniox transcript for "${targetSessionId}"`);
+      return null;
+    }
+  }
+
   // Quran detection DISABLED — always use pure translation pipeline
   const ayahMatch = null;
 
@@ -457,6 +470,17 @@ sonioxService.on('sentence_finalized', ({ sessionId, lang, translatedText, final
   const resolvedTranslation = translatedText || finalText || '';
   const ts = timestamp || new Date().toISOString();
 
+  // Track recent Soniox utterances so fallback browser_mic cannot echo them
+  if (!session._recentSonioxTexts) session._recentSonioxTexts = [];
+  const normOrig = (originalText || resolvedTranslation || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670.,!?؟،؛\s]+/g, ' ')
+    .trim();
+  if (normOrig) {
+    session._recentSonioxTexts.push({ norm: normOrig, ts: Date.now() });
+    if (session._recentSonioxTexts.length > 20) session._recentSonioxTexts.shift();
+  }
+
   // Merge translations by sequence number so each transcript contains all languages
   let existing = null;
   if (seq) {
@@ -484,13 +508,15 @@ sonioxService.on('sentence_finalized', ({ sessionId, lang, translatedText, final
   // Single-flight translation queue per segment: prevent multiple gates from launching redundant jobs
   if (!existing._inFlightTargets) existing._inFlightTargets = new Set();
 
-  // Translate for any active session languages not already translated by a Soniox gate
+  // Translate ONLY for active session languages NOT already translated AND NOT handled by an active Soniox gate
   const neededLangs = new Set([
     ...Array.from(session.activatedLanguages || []),
     ...sessionManager.getLiveRequiredLanguages(sessionId)
   ]);
   const pendingLanguages = Array.from(neededLangs).filter(
-    l => (!existing.translations || !existing.translations[l] || isCorruptOrMissingText(existing.translations[l], l)) && !existing._inFlightTargets.has(l)
+    l => (!existing.translations || !existing.translations[l] || isCorruptOrMissingText(existing.translations[l], l))
+      && !existing._inFlightTargets.has(l)
+      && !sonioxService.hasActiveGate(sessionId, l)
   );
 
   if (pendingLanguages.length > 0) {
@@ -899,9 +925,11 @@ app.post('/api/session/:id/inject-text', async (req, res) => {
     });
   }
 
-  // If Soniox is actively streaming for this session, suppress browser Web Speech fallback injection.
-  // If Soniox is degraded, disconnected, or rate-limited, allow browser_mic fallback immediately!
-  if (sonioxService.isConfigured() && sonioxService.isStreaming(req.params.id) && req.body.source === 'browser_mic') {
+  // Suppress browser Web Speech fallback whenever Soniox is configured, publisher is active,
+  // and Soniox is NOT in rate-limit/degraded cooldown (even while gate is reconnecting after 12s silence!).
+  const sonioxHandling = sonioxService.isConfigured()
+    && (sonioxService.isStreaming(req.params.id) || (sessionManager.isPublisherActive(req.params.id) && !sonioxService.isCooldownActive()));
+  if (sonioxHandling && req.body.source === 'browser_mic') {
     return res.json({ success: true, suppressed: true, reason: 'Soniox handles real-time speech stream' });
   }
 

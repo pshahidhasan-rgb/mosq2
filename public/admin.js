@@ -14,8 +14,10 @@ let micActive = false;
 let speechRecognition = null;
 let isSimulating = false;
 let isSonnoxActive = false; // When true, Soniox handles real-time token streaming
+let isSonioxDegraded = false; // True only during 429 rate-limit / service outage
 let lastSonioxTokenTime = 0; // Timestamp of latest received streaming token
 let publisherLeaseInterval = null; // Timer for renewing publisher mic lease
+let wsReconnectTimer = null;
 
 // DOM Views
 const viewSessionsList = document.getElementById('view-sessions-list');
@@ -1018,17 +1020,16 @@ async function startMicrophone() {
           const transcript = evt.results[i][0].transcript.trim();
           if (!transcript) continue;
 
-          // If Soniox has actively delivered streaming tokens within the last 3.5 seconds, suppress Web Speech fallback.
-          // BUT if Soniox is quiet/degraded/offline for >3.5s while someone is speaking, immediately let Web Speech send fallback text!
-          const sonioxIsActivelyStreaming = (Date.now() - lastSonioxTokenTime < 3500);
-          if (isSonnoxActive && sonioxIsActivelyStreaming) {
-            console.log('[Live Mic] Suppressing Web Speech fallback — Soniox actively streaming tokens');
+          // Always suppress Web Speech fallback when Soniox is configured and healthy
+          // (natural >=3.5s speech pauses or 12s silence closes recover via Soniox audioQueue).
+          if (isSonnoxActive && !isSonioxDegraded) {
+            console.log('[Live Mic] Suppressing Web Speech fallback — Soniox pipeline active');
             continue;
           }
 
-          // Prevent duplicate firing within 1 second of exact same text
+          // Prevent duplicate firing within 5 seconds of exact same text during fallback mode
           const now = Date.now();
-          if (transcript === lastSentText && now - lastSentTime < 1200) {
+          if (transcript === lastSentText && now - lastSentTime < 5000) {
             continue;
           }
 
@@ -1291,6 +1292,13 @@ function startAdminHeartbeat(sessionId) {
 }
 
 function connectWebSocket(sessionId) {
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${protocol}//${window.location.host}/ws?session=${encodeURIComponent(sessionId)}&role=admin`);
 
@@ -1330,11 +1338,14 @@ function connectWebSocket(sessionId) {
       }
       if (data.type === 'STREAMING_TOKEN') {
         lastSonioxTokenTime = Date.now();
+        isSonioxDegraded = false;
       }
       if (data.type === 'SONIOX_STATUS') {
-        if (data.streaming === false) {
+        if (data.operational === false || data.reason === '429_rate_limit') {
+          isSonioxDegraded = true;
           lastSonioxTokenTime = 0; // Force immediate fallback
-        } else if (data.streaming === true) {
+        } else if (data.streaming === true || data.operational === true) {
+          isSonioxDegraded = false;
           lastSonioxTokenTime = Date.now();
         }
       }
@@ -1344,7 +1355,11 @@ function connectWebSocket(sessionId) {
 
   ws.onclose = () => {
     if (adminHeartbeatTimer) clearInterval(adminHeartbeatTimer);
-    setTimeout(() => connectWebSocket(sessionId), 2500);
+    if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = setTimeout(() => {
+      wsReconnectTimer = null;
+      connectWebSocket(sessionId);
+    }, 2500);
   };
 }
 
@@ -1943,7 +1958,8 @@ async function init() {
       const res = await fetch('/api/status');
       if (res.ok) {
         const data = await res.json();
-        isSonnoxActive = data.providers.sonioxStreaming === true;
+        isSonnoxActive = Boolean(data.providers && (data.providers.sonioxStreaming === true || data.providers.sonioxConfigured === true));
+        isSonioxDegraded = false;
         if (isSonnoxActive) {
           console.log('[Sonox] Real-time streaming is ACTIVE - Web Speech fallback will be skipped');
         }
