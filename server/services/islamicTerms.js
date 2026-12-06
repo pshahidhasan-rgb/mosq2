@@ -392,6 +392,18 @@ function protectIslamicTerms(text, targetLang = 'en') {
 }
 
 /**
+ * Normalize English theological renderings (case-sensitive uppercase "God" -> "Allah",
+ * preserving lowercase "god" in "There is no god but Allah", and Takbir meaning).
+ */
+function normalizeEnglishTheology(text) {
+  if (!text || typeof text !== 'string') return text || '';
+  return text
+    .replace(/\bAllah(?:u)?\s+Akbar\b/gi, 'Allah is the Greatest')
+    .replace(/\bGod\s+is\s+(?:the\s+)?great(?:est)?\b/g, 'Allah is the Greatest')
+    .replace(/\bGod(['’]s)?\b/g, 'Allah$1');
+}
+
+/**
  * Restore placeholder tokens after translation and enforce clean Takbir meaning in English.
  */
 function restoreIslamicTerms(translatedText, replacements = [], targetLang = 'en') {
@@ -403,9 +415,8 @@ function restoreIslamicTerms(translatedText, replacements = [], targetLang = 'en
     result = result.split(token).join(value);
   }
 
-  // Fallback safeguard: if any English translation output still contains raw transliterated "Allahu Akbar" / "Allah Akbar"
   if (targetLang === 'en') {
-    result = result.replace(/\bAllah(?:u)?\s+Akbar\b/gi, 'Allah is the Greatest');
+    result = normalizeEnglishTheology(result);
   }
 
   return result;
@@ -417,7 +428,7 @@ function restoreIslamicTerms(translatedText, replacements = [], targetLang = 'en
 function postProcessTranslation(text, targetLang = 'en') {
   if (!text || typeof text !== 'string') return text || '';
   if (targetLang === 'en') {
-    return text.replace(/\bAllah(?:u)?\s+Akbar\b/gi, 'Allah is the Greatest');
+    return normalizeEnglishTheology(text);
   }
   return text;
 }

@@ -268,6 +268,11 @@ class TranslationService {
     }, 4000);
     if (!res.ok) throw new Error(`GTX returned status ${res.status}`);
     const data = await res.json();
+    // If input is already in the requested target language (e.g. English Khutbah -> English), keep verbatim
+    const detectedLang = typeof data[2] === 'string' ? data[2].toLowerCase().split('-')[0] : '';
+    if (sourceLang === 'auto' && detectedLang && detectedLang === tl.toLowerCase().split('-')[0]) {
+      return text;
+    }
     const translated = data[0]?.map(item => item[0]).join('').trim();
     if (!translated) throw new Error('GTX empty response');
     return translated;
@@ -429,21 +434,29 @@ class TranslationService {
     if (this.deeplKey && deeplSupportedNatively.includes(targetLang)) {
       try {
         const target = deeplLangMap[targetLang];
+        const payload = {
+          text: [protectedText],
+          target_lang: target
+        };
+        if (inferredSourceLang === 'ar') {
+          payload.source_lang = 'AR';
+        }
         const res = await fetchWithTimeout('https://api-free.deepl.com/v2/translate', {
           method: 'POST',
           headers: {
             'Authorization': `DeepL-Auth-Key ${this.deeplKey}`,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify({
-            text: [protectedText],
-            target_lang: target,
-            source_lang: 'AR'
-          })
+          body: JSON.stringify(payload)
         }, 4000);
 
         if (res.ok) {
           const data = await res.json();
+          const detected = (data.translations?.[0]?.detected_source_language || '').toUpperCase();
+          if (targetLang === 'en' && detected === 'EN' && replacements.length === 0) {
+            this.cache.set(cacheKey, cleanText);
+            return cleanText;
+          }
           const rawTranslated = data.translations?.[0]?.text;
           const translated = restoreIslamicTerms(rawTranslated, replacements, targetLang);
           if (this._isValidTranslation(translated, targetLang)) {

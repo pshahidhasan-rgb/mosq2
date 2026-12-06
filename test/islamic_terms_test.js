@@ -39,11 +39,13 @@ async function run() {
   assert.strictEqual(cfgAr.context.translation_terms.length, 0);
   console.log('  PASS: Arabic target gate stays clean without Latin transliterations');
 
-  // 2. Soniox 0ms post-processor fallback for Allahu Akbar
-  assert.strictEqual(postProcessTranslation('Allahu Akbar, praise be to Allah', 'en'), 'Allah is the Greatest, praise be to Allah');
+  // 2. Soniox 0ms post-processor fallback for Allahu Akbar & English "God" -> "Allah"
+  assert.strictEqual(postProcessTranslation('Allahu Akbar, praise be to God', 'en'), 'Allah is the Greatest, praise be to Allah');
+  assert.strictEqual(postProcessTranslation('O God, grant victory to Islam', 'en'), 'O Allah, grant victory to Islam');
+  assert.strictEqual(postProcessTranslation('There is no god but Allah', 'en'), 'There is no god but Allah');
   assert.strictEqual(postProcessTranslation('Allah Akbar', 'en'), 'Allah is the Greatest');
   assert.strictEqual(postProcessTranslation('Allahu Akbar', 'tr'), 'Allahu Akbar'); // untouched for non-en
-  console.log('  PASS: postProcessTranslation normalizes English Allahu Akbar -> Allah is the Greatest');
+  console.log('  PASS: postProcessTranslation normalizes English Allahu Akbar & "O God" while preserving lowercase "god"');
 
   // 3. Context-aware 99 Names protection (with diacritics & everyday-word guards)
   const p1 = protectIslamicTerms('الرَّحْمَٰنُ الرَّحِيمُ الْمَلِكُ الْقُدُّوسُ السَّلَامُ', 'en');

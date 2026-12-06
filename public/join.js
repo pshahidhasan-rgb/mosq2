@@ -44,17 +44,15 @@ const LANG_BCP47_MAP = {
 const MALE_VOICE_KEYWORDS = ['male','david','mark','george','guy','paul','daniel','thomas','alex','fred','oliver','arthur','aaron','james','nathan','rishi','tarik','mehdi','salman','ali','hakan','berk','cem','deep','baritone'];
 const FEMALE_VOICE_KEYWORDS = ['female','zira','susan','samantha','victoria','karen','moira','fiona','tessa','veena','yelda','filiz','amira','zeina','salma','camille','clara','marie','anna','helena','eva','laura','lucia'];
 
-// Paragraph grouping (manuscript feel)
-const SENTENCES_PER_PARAGRAPH = 4;
-const PARAGRAPH_PAUSE_MS = 6000;
-
 // ═════════════════════════════════════════════
 // STATE — Single Source of Truth
 // ═════════════════════════════════════════════
 const segments = new Map();      // key -> { key, translations:{}, text, arabic, ayah, ts, order }
 const keyAlias = new Map();      // alternate key (timestamp) -> canonical key
+const renderedCards = new Map(); // key -> DOM card element (prevents full DOM rebuild flicker)
 let segmentOrder = 0;
-let liveText = '';               // current provisional hypothesis (current language)
+let liveText = '';               // current provisional translation hypothesis (current language)
+let liveOriginalText = '';       // current provisional original speech (e.g. Arabic Du'a)
 let lastSyncTime = null;
 
 let ws = null;
@@ -73,8 +71,12 @@ const modalLangGrid = $('modal-lang-grid');
 const currentLangNameEl = $('current-lang-name');
 const feedEl = $('manuscript-feed');
 const historyEl = $('manuscript-history');
+const liveStreamCard = $('live-stream-card');
 const currentEl = $('manuscript-current');
+const liveCardDivider = $('live-card-divider');
+const liveCardOriginal = $('live-card-original');
 const listeningEl = $('listening-indicator');
+const listeningStatusLabel = $('listening-status-label');
 const jumpLatestBtn = $('jump-latest');
 const compLiveBadge = document.querySelector('.comp-live-badge');
 const mobileSessionBanner = $('mobile-session-banner');
@@ -173,57 +175,143 @@ function pickText(item, lang) {
 }
 
 // ═════════════════════════════════════════════
-// MANUSCRIPT RENDERING (Continuous Flow)
+// CARD RENDERING (Line-by-Line Card System)
 // ═════════════════════════════════════════════
+function normForCompare(str) {
+  return (str || '').toLowerCase().replace(/[\s.,!?'"؛،\-]+/g, ' ').trim();
+}
+
+function shouldShowOriginalInCard(originalText, translatedText) {
+  const orig = (originalText || '').trim();
+  if (!orig) return false;
+  const trans = (translatedText || '').trim();
+  if (!trans) return true;
+  if (hasArabicScript(orig) && currentLanguage !== 'ar') return true;
+  return normForCompare(orig) !== normForCompare(trans);
+}
+
+function populateCardContents(cardEl, translatedText, originalText) {
+  const transEl = cardEl.querySelector('.trans-card-translation');
+  const divEl = cardEl.querySelector('.trans-card-divider');
+  const origEl = cardEl.querySelector('.trans-card-original');
+
+  const cleanTrans = (translatedText || '').trim();
+  const cleanOrig = (originalText || '').trim();
+  const showOrig = shouldShowOriginalInCard(cleanOrig, cleanTrans);
+
+  if (transEl) {
+    transEl.className = `trans-card-translation ${RTL_LANGS.has(currentLanguage) ? 'rtl' : ''}${cleanTrans ? '' : ' translating'}`;
+    transEl.textContent = cleanTrans || 'Translating…';
+  }
+
+  if (divEl && origEl) {
+    if (showOrig) {
+      divEl.style.display = 'block';
+      origEl.style.display = 'block';
+      origEl.className = `trans-card-original ${hasArabicScript(cleanOrig) ? 'arabic-rtl' : ''}`;
+      origEl.textContent = cleanOrig;
+    } else {
+      divEl.style.display = 'none';
+      origEl.style.display = 'none';
+      origEl.textContent = '';
+    }
+  }
+}
+
+function buildCardElement(seg) {
+  const card = document.createElement('article');
+  card.className = 'trans-card';
+  card.setAttribute('data-seg-key', seg.key);
+  card.innerHTML =
+    '<div class="trans-card-head">' +
+      '<span class="trans-card-glyph"><img src="/logo-icon.png" alt="" /></span>' +
+    '</div>' +
+    '<div class="trans-card-translation"></div>' +
+    '<div class="trans-card-divider" style="display:none;"></div>' +
+    '<div class="trans-card-original" style="display:none;"></div>';
+  populateCardContents(card, pickText(seg, currentLanguage), seg.arabic || '');
+  return card;
+}
+
+function upsertCard(seg) {
+  if (!historyEl || !seg) return;
+  const transText = pickText(seg, currentLanguage).trim();
+  const origText = (seg.arabic || '').trim();
+  if (!transText && !origText) return;
+
+  const existingCard = renderedCards.get(seg.key);
+  if (existingCard && existingCard.parentNode === historyEl) {
+    populateCardContents(existingCard, transText, origText);
+  } else {
+    const card = buildCardElement(seg);
+    renderedCards.set(seg.key, card);
+    historyEl.appendChild(card);
+  }
+  scrollFeedToBottom();
+}
+
 function renderManuscript() {
   if (!historyEl) return;
   historyEl.innerHTML = '';
+  renderedCards.clear();
 
   const sorted = Array.from(segments.values()).sort((a, b) => (a.order || 0) - (b.order || 0));
   if (sorted.length === 0) {
     return;
   }
 
-  let currentP = null;
-  let sentenceCount = 0;
-  let lastTime = null;
-
   sorted.forEach((seg) => {
-    const text = pickText(seg, currentLanguage).trim();
-    if (!text) return;
-
-    const segTime = seg.ts ? new Date(seg.ts).getTime() : 0;
-    const isNewParagraph = (sentenceCount >= SENTENCES_PER_PARAGRAPH) || 
-                          (lastTime && segTime && (segTime - lastTime > PARAGRAPH_PAUSE_MS));
-
-    if (!currentP || isNewParagraph) {
-      currentP = document.createElement('p');
-      currentP.className = `para-item history ${RTL_LANGS.has(currentLanguage) ? 'rtl' : ''}`;
-      historyEl.appendChild(currentP);
-      sentenceCount = 0;
-    }
-
-    const span = document.createElement('span');
-    span.className = 'sent';
-    span.textContent = (sentenceCount === 0 ? '' : ' ') + text;
-    currentP.appendChild(span);
-
-    sentenceCount++;
-    lastTime = segTime;
+    const transText = pickText(seg, currentLanguage).trim();
+    const origText = (seg.arabic || '').trim();
+    if (!transText && !origText) return;
+    const card = buildCardElement(seg);
+    renderedCards.set(seg.key, card);
+    historyEl.appendChild(card);
   });
 
   scrollFeedToBottom();
 }
 
 function updateLiveStreamView() {
-  if (!currentEl) return;
-  if (!liveText || !liveText.trim()) {
+  if (!liveStreamCard || !currentEl) return;
+  const cleanTrans = (liveText || '').trim();
+  const cleanOrig = (liveOriginalText || '').trim();
+
+  if (!cleanTrans && !cleanOrig) {
+    liveStreamCard.style.display = 'none';
     currentEl.textContent = '';
-    currentEl.classList.remove('streaming');
+    currentEl.className = 'trans-card-translation';
+    if (liveCardDivider) liveCardDivider.style.display = 'none';
+    if (liveCardOriginal) {
+      liveCardOriginal.style.display = 'none';
+      liveCardOriginal.textContent = '';
+    }
     return;
   }
-  currentEl.className = `para-item current streaming ${RTL_LANGS.has(currentLanguage) ? 'rtl' : ''}`;
-  currentEl.textContent = liveText.trim();
+
+  liveStreamCard.style.display = 'block';
+  if (cleanTrans) {
+    currentEl.className = `trans-card-translation streaming ${RTL_LANGS.has(currentLanguage) ? 'rtl' : ''}`;
+    currentEl.textContent = cleanTrans;
+  } else {
+    currentEl.className = 'trans-card-translation translating';
+    currentEl.textContent = 'Translating…';
+  }
+
+  const showOrig = shouldShowOriginalInCard(cleanOrig, cleanTrans);
+  if (liveCardDivider && liveCardOriginal) {
+    if (showOrig) {
+      liveCardDivider.style.display = 'block';
+      liveCardOriginal.style.display = 'block';
+      liveCardOriginal.className = `trans-card-original ${hasArabicScript(cleanOrig) ? 'arabic-rtl' : ''}`;
+      liveCardOriginal.textContent = cleanOrig;
+    } else {
+      liveCardDivider.style.display = 'none';
+      liveCardOriginal.style.display = 'none';
+      liveCardOriginal.textContent = '';
+    }
+  }
+
   scrollFeedToBottom();
 }
 
@@ -526,20 +614,23 @@ if (compPlayerBar) {
  * It does NOT send data.translations or data.translated — so we build the translations map from translatedFull.
  */
 function commitSentence(data) {
-  // Resolve the finalized text — prefer translatedFull (set by server on isFinal),
-  // then fall back to translated, then liveText (which was built from streaming chunks)
+  // Resolve finalized translation and original Arabic/source text
   const finalText = (data.translatedFull || '').trim()
     || (data.translated || '').trim()
     || liveText.trim();
+  const finalOriginal = (data.arabic || '').trim()
+    || (data.originalFull || '').trim()
+    || liveOriginalText.trim();
 
-  if (!finalText) {
-    // Nothing to commit; just clear the live stream indicator
+  if (!finalText && !finalOriginal) {
     liveText = '';
+    liveOriginalText = '';
     updateLiveStreamView();
     return;
   }
 
-  const key = segKey(data) || `gen_${Date.now()}_${++segmentOrder}`;
+  const rawKey = segKey(data) || `gen_${Date.now()}_${++segmentOrder}`;
+  const key = keyAlias.get(rawKey) || rawKey;
   registerAlias(key, data);
 
   const existing = segments.get(key);
@@ -548,20 +639,24 @@ function commitSentence(data) {
     Object.assign(translations, data.translations);
   }
   const langKey = data.lang || currentLanguage;
-  translations[langKey] = finalText;
+  if (finalText) {
+    translations[langKey] = finalText;
+  }
 
-  segments.set(key, {
+  const seg = {
     key,
     translations,
-    arabic: data.arabic || (existing ? existing.arabic : ''),
+    arabic: finalOriginal || (existing ? existing.arabic : ''),
     ayah: data.ayah || (existing ? existing.ayah : null),
     ts: data.timestamp || (existing ? existing.ts : new Date().toISOString()),
     order: existing ? existing.order : ++segmentOrder
-  });
+  };
+  segments.set(key, seg);
 
   liveText = '';
+  liveOriginalText = '';
   updateLiveStreamView();
-  renderManuscript();
+  upsertCard(seg);
 
   if (isAudioEnabled && finalText) {
     enqueueSpeech(finalText, currentLanguage, key);
@@ -570,27 +665,31 @@ function commitSentence(data) {
 
 /**
  * Handle sub-200ms word-by-word streaming tokens from the server.
- * Server payload for attendees: { type, lang, translatedChunk, translatedFull, isReplacement, isFinal, seq, timestamp }
+ * Server payload for attendees: { type, lang, translatedChunk, originalChunk, originalFull, translatedFull, isReplacement, isFinal, seq, timestamp }
  */
 function handleStreamingTokenMobile(data) {
   // Server only sends tokens for our language (filtered server-side), but guard anyway
   if (data.lang && data.lang !== currentLanguage) return;
 
   if (data.isFinal) {
-    // On final, the server sets translatedFull to the complete sentence text.
-    // If translatedFull is empty (translation still processing), use accumulated liveText.
-    if (!data.translatedFull && liveText) {
-      data = Object.assign({}, data, { translatedFull: liveText });
+    // On final, preserve accumulated live buffers if either field arrived empty
+    if ((!data.translatedFull && liveText) || (!data.originalFull && !data.arabic && liveOriginalText)) {
+      data = Object.assign({}, data, {
+        translatedFull: data.translatedFull || liveText,
+        originalFull: data.originalFull || data.arabic || liveOriginalText
+      });
     }
     commitSentence(data);
     return;
   }
 
-  // Accumulate streaming chunks into liveText for real-time display
+  // Accumulate both translated and original Arabic streaming hypotheses
   if (data.isReplacement) {
     liveText = data.translatedFull || data.translatedChunk || '';
+    liveOriginalText = data.originalFull || data.originalChunk || '';
   } else {
     liveText = liveText + (data.translatedChunk || '');
+    liveOriginalText = liveOriginalText + (data.originalChunk || '');
   }
   updateLiveStreamView();
 }
@@ -598,7 +697,9 @@ function handleStreamingTokenMobile(data) {
 function clearSessionData() {
   segments.clear();
   keyAlias.clear();
+  renderedCards.clear();
   liveText = '';
+  liveOriginalText = '';
   segmentOrder = 0;
   audioQueue.length = 0;
   spokenKeys.clear();
@@ -625,6 +726,10 @@ function updateMobileStatus(status, mosqueName) {
       mobileSessionBanner.style.color = '#34d399';
       mobileSessionBannerText.textContent = `${currentMosqueName} — LIVE`;
     }
+    if (listeningEl) {
+      listeningEl.style.display = 'flex';
+      if (listeningStatusLabel) listeningStatusLabel.textContent = 'Listening…';
+    }
   } else if (status === 'paused') {
     if (compLiveBadge) {
       compLiveBadge.innerHTML = '⏸ PAUSED';
@@ -636,6 +741,7 @@ function updateMobileStatus(status, mosqueName) {
       mobileSessionBanner.style.color = '#fde68a';
       mobileSessionBannerText.textContent = `${currentMosqueName} — Live Translation Paused`;
     }
+    if (listeningEl) listeningEl.style.display = 'none';
   } else if (status === 'ended') {
     if (compLiveBadge) {
       compLiveBadge.innerHTML = '⏹ ENDED';
@@ -647,6 +753,7 @@ function updateMobileStatus(status, mosqueName) {
       mobileSessionBanner.style.color = '#fca5a5';
       mobileSessionBannerText.textContent = `${currentMosqueName} — Session Ended`;
     }
+    if (listeningEl) listeningEl.style.display = 'none';
   }
 }
 
@@ -747,8 +854,9 @@ function connectWebSocket() {
         handleStreamingTokenMobile(data);
       }
       if (data.type === 'LIVE_SUBTITLE') {
-        const key = segKey(data);
-        if (!segments.has(key)) {
+        const rawKey = segKey(data);
+        const key = (rawKey && keyAlias.get(rawKey)) || rawKey;
+        if (!key || !segments.has(key)) {
           commitSentence(data);
         }
       }
@@ -777,8 +885,9 @@ function startFeedSync() {
       if (data.transcripts && data.transcripts.length > 0) {
         if (!ws || ws.readyState !== WebSocket.OPEN) {
           data.transcripts.forEach(item => {
-            const key = segKey(item);
-            if (!segments.has(key)) {
+            const rawKey = segKey(item);
+            const key = (rawKey && keyAlias.get(rawKey)) || rawKey;
+            if (!key || !segments.has(key)) {
               commitSentence(item);
             }
           });
@@ -833,6 +942,7 @@ if (btnConfirmLang) {
   btnConfirmLang.addEventListener('click', () => {
     currentLanguage = tempSelectedLang;
     liveText = '';
+    liveOriginalText = '';
     updateLangDisplay();
     showStep(3);
     initLiveSession();
@@ -874,6 +984,7 @@ function renderModalLangs() {
     card.addEventListener('click', () => {
       currentLanguage = l.code;
       liveText = '';
+      liveOriginalText = '';
       updateLangDisplay();
       closeLangModal();
 
@@ -1027,3 +1138,13 @@ if (requestedLang && LANGUAGES.some(l => l.code === requestedLang)) {
 updateLangDisplay();
 showStep(3);
 initLiveSession();
+
+if (typeof window !== 'undefined') {
+  window.__mobileJoinTest = {
+    handleStreamingTokenMobile,
+    commitSentence,
+    renderManuscript,
+    updateMobileStatus,
+    segments
+  };
+}

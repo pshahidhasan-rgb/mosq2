@@ -823,8 +823,9 @@ class SessionManager extends EventEmitter {
           sub.ws.send(JSON.stringify({
             type: 'STREAMING_TOKEN',
             lang,
-            translatedChunk,
-            originalChunk:   '',
+            translatedChunk: translatedChunk || '',
+            originalChunk:   originalChunk   || '',
+            originalFull:    originalFull    || '',
             translatedFull:  translatedFull  || '',
             isReplacement:   Boolean(isReplacement),
             isFinal,

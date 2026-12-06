@@ -52,7 +52,8 @@ const PARTIAL_THROTTLE_MS = 60;
 const KEEPALIVE_MS = 5000;
 const MAX_QUEUE_BYTES = 16000 * 2 * 15; // 15 seconds of 16kHz 16-bit PCM (480,000 bytes)
 const SENTENCE_END = /[.!?؟。！？۔]\s*/g; // Sentence punctuation (incl. Arabic ؟, Urdu ۔, Chinese 。！？)
-const MAX_SEGMENT_CHARS = 220; // Force commit during long continuous speech without punctuation
+const CLAUSE_END = /[,،;؛]\s*/g; // Clause/Du'a comma boundary when reciting continuously
+const MAX_SEGMENT_CHARS = 120; // Compact card-friendly cap for continuous speech without punctuation
 const MAX_CONCURRENT_GATES = parseInt(process.env.SONIOX_MAX_CONCURRENT_STREAMS || '5', 10);
 const SILENCE_AUTO_CLOSE_MS = 12000; // 12 seconds of silence -> close gate to stop Soniox billing ($0 idle cost)
 const SILENCE_RMS_THRESHOLD = parseInt(process.env.SONIOX_SILENCE_RMS_THRESHOLD || '80', 10); // 16-bit PCM RMS threshold for voice activity
@@ -87,6 +88,8 @@ const GLOSSARY = {
     { source: 'سبحان الله', target: 'SubhanAllah' },
     { source: 'الحمد لله', target: 'Alhamdulillah' },
     { source: 'إن شاء الله', target: "In sha' Allah" },
+    { source: 'اللهم', target: 'O Allah' },
+    { source: 'يا رب العالمين', target: 'O Lord of the worlds' },
     { source: 'الله أكبر', target: 'Allah is the Greatest' },
     { source: 'الله اكبر', target: 'Allah is the Greatest' },
     { source: 'خطبة', target: 'Khutbah' },
@@ -254,8 +257,10 @@ class SonioxGateManager extends EventEmitter {
       console.log(`[Soniox] Source language for session "${sid}" set to: auto-detect`);
     } else {
       const normalised = SONIOX_LANG_MAP[langCode] || langCode;
-      this.sessionSourceLanguages.set(sid, { lang: langCode, hints: [normalised] });
-      console.log(`[Soniox] Source language for session "${sid}" set to: ${normalised} (${langCode})`);
+      // Include Arabic ('ar') as secondary hint for mosque sermons so final Arabic Du'as & Ayahs transcribe seamlessly
+      const hints = normalised === 'ar' ? ['ar'] : [normalised, 'ar'];
+      this.sessionSourceLanguages.set(sid, { lang: langCode, hints });
+      console.log(`[Soniox] Source language for session "${sid}" set to: ${normalised} (${langCode}, hints=${hints.join(',')})`);
     }
 
     // Reconnect all active gates for this session to apply new language_hints
@@ -714,6 +719,19 @@ class SonioxGateManager extends EventEmitter {
         const isSameLangPassthrough = t.translation_status === 'none' && t.language && t.language === gate.lang;
         const tokenText = t.text;
         if (t.is_final) {
+          // Seal previous buffer when speech transitions between Arabic (Du'a/Ayah) and non-Arabic speech
+          if (t.language && gate.lastFinalLang && t.language !== gate.lastFinalLang) {
+            const wasArabic = gate.lastFinalLang === 'ar';
+            const isArabicNow = t.language === 'ar';
+            if (wasArabic !== isArabicNow && gate.stableTr.trim().length >= 15) {
+              this.commitCompletedSentences(gate);
+              if (gate.stableTr.trim().length >= 15 || gate.stableOr.trim().length >= 15) {
+                this.commit(gate, 'language-switch', false);
+              }
+            }
+          }
+          if (t.language) gate.lastFinalLang = t.language;
+
           // FINAL: append permanently once
           if (isTr) {
             gate.stableTr += tokenText;
@@ -756,38 +774,141 @@ class SonioxGateManager extends EventEmitter {
   }
 
   /**
-   * Commit full sentences as soon as they are finalized, without waiting for the speaker to pause.
+   * Find the next clean card/sentence boundary inside finalized translation buffer `s`.
+   * Splits fast continuous Arabic Du'as petition-by-petition so congregants know what they say Amin to.
    */
-  commitCompletedSentences(gate) {
-    const s = gate.stableTr;
-    if (!s || s.length === 0) return;
+  findNextCommitCut(s) {
+    if (!s || s.length === 0) return null;
 
-    let cut = -1;
+    let firstHard = null;
     let m;
     SENTENCE_END.lastIndex = 0;
     while ((m = SENTENCE_END.exec(s)) !== null) {
-      cut = m.index + m[0].length;
+      const cut = m.index + m[0].length;
+      if (s.slice(0, m.index).trim().length >= 3) {
+        firstHard = { cut, reason: 'sentence-punctuation' };
+        break;
+      }
     }
 
-    if (cut > 0) {
-      const sentenceToCommit = s.slice(0, cut);
-      const arabicToCommit = this.takeArabicPrefix(gate);
-      gate.stableTr = s.slice(cut);
-      this.emitCommit(gate, sentenceToCommit, arabicToCommit, 'sentence-punctuation');
-    } else if (s.length > MAX_SEGMENT_CHARS) {
+    const searchLimit = firstHard ? firstHard.cut : s.length;
+    const head = s.slice(0, searchLimit);
+    let bestEarly = null;
+
+    // New Du'a petition starter ("O Allah", "Our Lord", "اللهم", "ربنا") after at least one complete phrase
+    const invocationRe = /[\s,،;؛]+((?:O\s+(?:Allah|our\s+Lord)|Our\s+Lord|Ya\s+(?:Allah|Rabb)|اللهم|ربنا)\b)/gi;
+    invocationRe.lastIndex = 0;
+    while ((m = invocationRe.exec(head)) !== null) {
+      const startOfNext = m.index + m[0].length - m[1].length;
+      if (head.slice(0, startOfNext).trim().length >= 22) {
+        bestEarly = { cut: startOfNext, reason: 'dua-petition' };
+        break;
+      }
+    }
+
+    // Clause comma split for long continuous Du'a segments (keeping trailing ", O Lord of the worlds" attached)
+    if (head.length >= 52) {
+      CLAUSE_END.lastIndex = 0;
+      while ((m = CLAUSE_END.exec(head)) !== null) {
+        const cut = m.index + m[0].length;
+        const prefix = head.slice(0, m.index).trim();
+        const suffix = s.slice(cut).trim();
+        const isTrailingRabbVocative = /^(?:O\s+Lord\s+of\s+the\s+worlds|Ya\s+Rabb|يا\s+رب)/i.test(suffix);
+        if (prefix.length >= 24 && suffix.length >= 16 && !isTrailingRabbVocative) {
+          if (!bestEarly || cut < bestEarly.cut) {
+            bestEarly = { cut, reason: 'clause-comma' };
+          }
+          break;
+        }
+      }
+    }
+
+    if (bestEarly) return bestEarly;
+    if (firstHard) return firstHard;
+
+    // Hard length cap on continuous unpunctuated speech
+    if (s.length > MAX_SEGMENT_CHARS) {
       const sp = s.lastIndexOf(' ', MAX_SEGMENT_CHARS);
-      const at = sp > 40 ? sp + 1 : s.length;
-      const segmentToCommit = s.slice(0, at);
-      const arabicToCommit = this.takeArabicPrefix(gate);
-      gate.stableTr = s.slice(at);
-      this.emitCommit(gate, segmentToCommit, arabicToCommit, 'length-cap');
+      const cut = sp > 30 ? sp + 1 : MAX_SEGMENT_CHARS;
+      return { cut, reason: 'length-cap' };
+    }
+
+    return null;
+  }
+
+  /**
+   * Commit full sentences & individual Du'a petitions as soon as finalized, without merging multiple into one block.
+   */
+  commitCompletedSentences(gate) {
+    let iterations = 0;
+    while (gate.stableTr && gate.stableTr.length > 0 && iterations < 12) {
+      iterations++;
+      const s = gate.stableTr;
+      const boundary = this.findNextCommitCut(s);
+      if (!boundary) break;
+
+      const { cut, reason } = boundary;
+      const segmentToCommit = s.slice(0, cut);
+      const remainingTr = s.slice(cut);
+      const cutRatio = cut / s.length;
+      const arabicToCommit = this.takeArabicPrefix(gate, remainingTr.trim().length > 0 ? cutRatio : 1);
+
+      gate.stableTr = remainingTr.trimStart();
+      this.emitCommit(gate, segmentToCommit, arabicToCommit, reason);
     }
   }
 
-  takeArabicPrefix(gate) {
-    const ar = gate.stableOr;
-    gate.stableOr = '';
-    return ar;
+  takeArabicPrefix(gate, cutRatio = 1) {
+    const ar = gate.stableOr || '';
+    if (!ar) return '';
+    if (cutRatio >= 0.92) {
+      gate.stableOr = '';
+      return ar;
+    }
+
+    // Proportional boundary alignment when multiple clauses arrived before one flush
+    const targetIdx = Math.max(4, Math.min(ar.length - 1, Math.round(ar.length * cutRatio)));
+    const minSearch = Math.max(4, Math.round(targetIdx * 0.45));
+    const maxSearch = Math.min(ar.length, Math.round(targetIdx * 1.55));
+    const windowSlice = ar.slice(minSearch, maxSearch);
+
+    let arCut = -1;
+    const punctRe = /[.!?؟،,;؛]\s*/g;
+    let bestDist = Infinity;
+    let pm;
+    while ((pm = punctRe.exec(windowSlice)) !== null) {
+      const candidate = minSearch + pm.index + pm[0].length;
+      const dist = Math.abs(candidate - targetIdx);
+      if (dist < bestDist) {
+        bestDist = dist;
+        arCut = candidate;
+      }
+    }
+
+    if (arCut === -1) {
+      const duaStartRe = /\s+(?=(?:اللهم|ربنا|يا\s+رب)\b)/g;
+      let dm;
+      while ((dm = duaStartRe.exec(windowSlice)) !== null) {
+        const candidate = minSearch + dm.index + 1;
+        const dist = Math.abs(candidate - targetIdx);
+        if (dist < bestDist) {
+          bestDist = dist;
+          arCut = candidate;
+        }
+      }
+    }
+
+    if (arCut === -1) {
+      const spBefore = ar.lastIndexOf(' ', targetIdx);
+      const spAfter = ar.indexOf(' ', targetIdx);
+      if (spBefore >= minSearch && spBefore <= maxSearch) arCut = spBefore + 1;
+      else if (spAfter >= minSearch && spAfter <= maxSearch) arCut = spAfter + 1;
+      else arCut = targetIdx;
+    }
+
+    const prefix = ar.slice(0, arCut).trim();
+    gate.stableOr = ar.slice(arCut).trimStart();
+    return prefix;
   }
 
   commit(gate, reason = 'endpoint', includeLive = false) {

@@ -128,35 +128,124 @@
       padding: .3rem .75rem; border-radius: 999px; font-size: .78rem; font-weight: 600; cursor: pointer;
     }
 
-    /* Continuous manuscript — mirrors TV .para-item model */
+    /* Real-Time Card Stream (1 sentence / Du'a per card, Translation + Original Arabic) */
     #manuscript-feed {
       flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
-      padding: 1.1rem 1.25rem 7.5rem;
+      padding: 0.9rem 0.95rem 7.5rem;
       overscroll-behavior: contain;
     }
     #manuscript-feed::-webkit-scrollbar { width: 3px; }
     #manuscript-feed::-webkit-scrollbar-thumb { background: rgba(16,185,129,.2); border-radius: 4px; }
 
-    .para-item {
-      font-size: 1.08rem; line-height: 1.7; font-weight: 500;
-      letter-spacing: -0.005em; margin-bottom: 1.1rem;
+    .trans-card {
+      background: rgba(13, 42, 31, 0.88);
+      border: 1px solid rgba(16, 185, 129, 0.22);
+      border-radius: 14px;
+      padding: 0.9rem 1.05rem;
+      margin-bottom: 0.72rem;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+      animation: cardSlideIn 0.22s ease-out;
+    }
+    .trans-card.live-card {
+      border-color: rgba(16, 185, 129, 0.45);
+      background: rgba(16, 52, 38, 0.92);
+    }
+    @keyframes cardSlideIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .trans-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.45rem;
+    }
+    .trans-card-glyph {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      opacity: 0.92;
+    }
+    .trans-card-glyph img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .trans-card-translation {
+      font-size: 1.04rem;
+      line-height: 1.56;
+      font-weight: 600;
+      color: #f8fafc;
+      letter-spacing: -0.005em;
       overflow-wrap: anywhere;
     }
-    .para-item.history { color: rgba(248,250,252,.85); }
-    .para-item.history .sent { transition: color .6s ease; }
-    .para-item.history .sent.fresh { color: #ffffff; }
-    .para-item.current { color: #ffffff; font-weight: 600; }
-    .para-item.current:empty { display: none; }
-    .para-item.current.streaming::after {
-      content: ' ▍'; color: var(--emerald); font-size: .8em;
+    .trans-card-translation.rtl {
+      direction: rtl;
+      text-align: right;
+      font-size: 1.2rem;
+      line-height: 1.78;
+      font-family: 'Amiri', 'Traditional Arabic', serif;
+    }
+    .trans-card-translation.translating {
+      color: rgba(248, 250, 252, 0.52);
+      font-style: italic;
+      font-weight: 500;
+    }
+    .trans-card-translation.streaming::after {
+      content: ' ▍';
+      color: var(--emerald);
+      font-size: .8em;
       animation: blinkCursor .75s infinite ease-in-out;
     }
     @keyframes blinkCursor { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
-    .para-item.rtl { direction: rtl; text-align: right; font-size: 1.18rem; font-family: 'Amiri', serif; }
+
+    .trans-card-divider {
+      height: 1px;
+      background: rgba(255, 255, 255, 0.12);
+      margin: 0.68rem 0 0.62rem;
+    }
+    .trans-card-original {
+      font-size: 0.96rem;
+      line-height: 1.65;
+      font-weight: 500;
+      color: rgba(226, 232, 240, 0.78);
+      overflow-wrap: anywhere;
+    }
+    .trans-card-original.arabic-rtl {
+      direction: rtl;
+      text-align: right;
+      font-family: 'Amiri', 'Traditional Arabic', serif;
+      font-size: 1.24rem;
+      line-height: 1.82;
+      color: rgba(241, 245, 249, 0.84);
+    }
 
     #listening-indicator {
-      display: flex; align-items: center; gap: .6rem;
-      color: rgba(255,255,255,.55); font-size: .82rem; font-weight: 600; padding: .35rem 0 1rem;
+      background: rgba(13, 42, 31, 0.56);
+      border: 1px solid rgba(16, 185, 129, 0.18);
+      border-radius: 14px;
+      padding: 0.75rem 1.05rem;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      color: rgba(255, 255, 255, 0.65);
+      font-size: 0.84rem;
+      font-weight: 600;
+      margin-bottom: 0.65rem;
+    }
+    .ai-disclaimer {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.42rem;
+      font-size: 0.7rem;
+      color: rgba(255, 255, 255, 0.42);
+      padding: 0.15rem 0.25rem 0.5rem;
+      line-height: 1.4;
     }
     .pulse-wave-dots { display: flex; gap: 3px; align-items: center; }
     .wave-dot { width: 3px; height: 10px; background: var(--emerald); border-radius: 2px; animation: wavePulse 1s infinite ease-in-out; }
@@ -258,16 +347,33 @@
       <div class="comp-live-badge"><div class="pulsing-dot"></div> LIVE</div>
     </header>
     <div id="mobile-session-banner"><span id="mobile-session-banner-text"></span></div>
-    <div class="lang-switcher-bar">
+    <div class="lang-switcher-bar" style="justify-content: space-between;">
       <button id="btn-open-lang-modal" class="lang-pill-selector">🌐 <span id="current-lang-name">English</span> ▾</button>
+      <span id="mobile-feed-mode-hint" style="font-size: 0.72rem; color: rgba(255,255,255,0.48); font-weight: 600;">Real-Time Cards</span>
     </div>
 
     <main id="manuscript-feed" aria-live="polite">
       <div id="manuscript-history"></div>
-      <p id="manuscript-current" class="para-item current"></p>
+
+      <!-- Active live-streaming card (hidden when idle) -->
+      <article id="live-stream-card" class="trans-card live-card" style="display: none;">
+        <div class="trans-card-head">
+          <span class="trans-card-glyph"><img src="/logo-icon.png" alt="" /></span>
+        </div>
+        <div id="manuscript-current" class="trans-card-translation"></div>
+        <div id="live-card-divider" class="trans-card-divider" style="display: none;"></div>
+        <div id="live-card-original" class="trans-card-original arabic-rtl" style="display: none;"></div>
+      </article>
+
       <div id="listening-indicator">
+        <span class="trans-card-glyph"><img src="/logo-icon.png" alt="" /></span>
         <div class="pulse-wave-dots"><div class="wave-dot"></div><div class="wave-dot"></div><div class="wave-dot"></div></div>
-        <span>Listening…</span>
+        <span id="listening-status-label">Listening…</span>
+      </div>
+
+      <div class="ai-disclaimer">
+        <span>ⓘ</span>
+        <span>Translations are made by AI in real time and may contain mistakes. For religious rulings, ask a scholar.</span>
       </div>
     </main>
 
