@@ -7,8 +7,6 @@
  * Includes comprehensive normalized dictionary for instantaneous canonical matching
  */
 
-const { protectIslamicTerms, restoreIslamicTerms } = require('./islamicTerms');
-
 const hasArabicScript = (text) => /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text || '');
 const hasUrduSpecificChars = (text) => /[\u0679\u067E\u0686\u0688\u0691\u0698\u06A9\u06AF\u06BA\u06BE\u06C1\u06D2]/.test(text || '');
 
@@ -414,17 +412,7 @@ class TranslationService {
       }
     }
 
-    // Protect Takbir ("الله أكبر" -> meaning) and 99 Names of Allah (direct Names) with 0ms local pass
-    const { protectedText, replacements } = protectIslamicTerms(cleanText, targetLang);
-    if (replacements.length > 0 && !hasArabicScript(protectedText)) {
-      const directResult = restoreIslamicTerms(protectedText, replacements, targetLang);
-      if (this._isValidTranslation(directResult, targetLang)) {
-        this.cache.set(cacheKey, directResult);
-        return directResult;
-      }
-    }
-
-    // Infer Arabic source explicitly when input is Arabic script (prevents sl=auto confusion on __ASMAi__ placeholders)
+    // Infer Arabic source explicitly for DeepL when input is Arabic script
     const inferredSourceLang = (hasArabicScript(cleanText) && !hasUrduSpecificChars(cleanText)) ? 'ar' : 'auto';
 
     // Priority 1: DeepL (for supported languages: en, fr, zh, zh-TW, tr)
@@ -435,7 +423,7 @@ class TranslationService {
       try {
         const target = deeplLangMap[targetLang];
         const payload = {
-          text: [protectedText],
+          text: [cleanText],
           target_lang: target
         };
         if (inferredSourceLang === 'ar') {
@@ -453,12 +441,11 @@ class TranslationService {
         if (res.ok) {
           const data = await res.json();
           const detected = (data.translations?.[0]?.detected_source_language || '').toUpperCase();
-          if (targetLang === 'en' && detected === 'EN' && replacements.length === 0) {
+          if (targetLang === 'en' && detected === 'EN') {
             this.cache.set(cacheKey, cleanText);
             return cleanText;
           }
-          const rawTranslated = data.translations?.[0]?.text;
-          const translated = restoreIslamicTerms(rawTranslated, replacements, targetLang);
+          const translated = data.translations?.[0]?.text;
           if (this._isValidTranslation(translated, targetLang)) {
             this.cache.set(cacheKey, translated);
             return translated;
@@ -471,8 +458,7 @@ class TranslationService {
 
     // Priority 2: Google Translate GTX (primary dynamic neural engine for all languages including Uzbek & Somali)
     try {
-      const rawTrans = await this._fetchGoogleGtx(protectedText, targetLang, inferredSourceLang);
-      const trans = restoreIslamicTerms(rawTrans, replacements, targetLang);
+      const trans = await this._fetchGoogleGtx(cleanText, targetLang, 'auto');
       if (this._isValidTranslation(trans, targetLang)) {
         this.cache.set(cacheKey, trans);
         return trans;
@@ -481,8 +467,7 @@ class TranslationService {
 
     // Priority 3: Google Clients5 Dict-Chrome endpoint
     try {
-      const rawTrans = await this._fetchGoogleClients5(protectedText, targetLang, inferredSourceLang);
-      const trans = restoreIslamicTerms(rawTrans, replacements, targetLang);
+      const trans = await this._fetchGoogleClients5(cleanText, targetLang, 'auto');
       if (this._isValidTranslation(trans, targetLang)) {
         this.cache.set(cacheKey, trans);
         return trans;
@@ -491,8 +476,7 @@ class TranslationService {
 
     // Priority 4: MyMemory Translation API
     try {
-      const rawTrans = await this._fetchMyMemory(protectedText, targetLang, 'ar');
-      const trans = restoreIslamicTerms(rawTrans, replacements, targetLang);
+      const trans = await this._fetchMyMemory(cleanText, targetLang, 'ar');
       if (this._isValidTranslation(trans, targetLang)) {
         this.cache.set(cacheKey, trans);
         return trans;

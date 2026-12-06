@@ -9,7 +9,7 @@
  *     body class toggling, column & paragraph textAlign updates, RTL direction safety
  *  4. Real-life interleaved Soniox frames: English Khutbah -> separate-frame
  *     original(ar) + translation(en) Du'a pairs (verifying lastSpokenLang fix prevents
- *     premature language-switch flushing), repetitions, Takbir & 99 Names glossary
+ *     premature language-switch flushing), repetitions & default glossary behavior
  *  5. Live HTTP + WebSocket sync for TV_SETTINGS_UPDATE & /api/session/:id/feed
  */
 const assert = require('assert');
@@ -21,7 +21,6 @@ const { fork, execSync } = require('child_process');
 const WebSocket = require('ws');
 
 const sonioxService = require('../server/services/sonioxService');
-const islamicTerms = require('../server/services/islamicTerms');
 
 const ROOT = path.join(__dirname, '..');
 const TEST_PORT = 3398;
@@ -343,18 +342,23 @@ async function run() {
     `Expected paired Arabic+English for interleaved frame, got ar="${interleavedCommits[1].arabic}" tr="${interleavedCommits[1].translated}"`
   );
   assert(
-    interleavedCommits.some(c => c.translated.includes('Allah is the Greatest') && c.translated.includes('Rahman')),
-    'Expected Soniox commit postProcessTranslation to convert Takbir ("Allahu Akbar") and preserve Divine Name ("Rahman")'
+    interleavedCommits.some(c => c.translated.includes('Allahu Akbar')),
+    'Expected Soniox commit to pass translation through cleanly without overriding Allahu Akbar'
   );
 
-  // Also test Islamic Terms protection + restoration pipeline for Takbir + 99 Names
-  const protectedPayload = islamicTerms.protectIslamicTerms('الله أكبر، يا رحمن يا رحيم، السلام عليكم', 'en');
-  assert(protectedPayload.replacements.length >= 2, 'Expected Takbir & Divine Names protected');
-  const restored = islamicTerms.restoreIslamicTerms(protectedPayload.protectedText, protectedPayload.replacements, 'en');
-  assert(restored.includes('Allah is the Greatest'), `Expected Takbir meaning, got: ${restored}`);
-  assert(restored.includes('Rahman') && restored.includes('Rahim'), `Expected 99 Names preserved, got: ${restored}`);
-  assert(restored.includes('السلام عليكم'), 'Expected everyday greeting never mis-tagged as Divine Name');
-  console.log('  PASS: Interleaved Soniox frames pair original(ar)+translation(en) even across <end> endpoints, and glossary handles Takbir + 99 Names');
+  // Verify custom 99 Names & Takbir dictionary overrides are removed (default pre-custom behavior)
+  assert(!fs.existsSync(path.join(ROOT, 'server/services/islamicTerms.js')), 'islamicTerms.js custom dictionary must be removed');
+  const defaultCfg = sonioxService.buildConfig('en', 'test-default-cfg');
+  assert(!defaultCfg.context.text, 'Soniox config must not inject 99 Names instruction text');
+  assert(
+    !defaultCfg.context.general.some(g => g.key === 'takbir_rule' || g.key === 'names_of_allah'),
+    'Soniox context.general must not inject takbir_rule or names_of_allah'
+  );
+  assert(
+    defaultCfg.context.translation_terms.some(t => t.source === 'الله أكبر' && t.target === 'Allahu Akbar'),
+    'Soniox GLOSSARY.en must restore original Allahu Akbar mapping'
+  );
+  console.log('  PASS: Interleaved Soniox frames pair original(ar)+translation(en) even across <end> endpoints, and custom 99 Names/Takbir dictionary is removed');
 
   // 4b. Async Arabic-ahead-of-English & short repeated Du'a splitting (must NOT steal remaining Arabic for Card 1!)
   const asyncCommits = [];
