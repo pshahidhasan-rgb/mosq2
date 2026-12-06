@@ -24,6 +24,7 @@ let currentMosqueName = 'Live Sermon';
 
 const LANGUAGES = [
   { code: 'en', name: 'English', native: 'English', flag: '🇬🇧' },
+  { code: 'ar', name: 'Arabic', native: 'العربية', flag: '🇸🇦' },
   { code: 'uz', name: 'Uzbek', native: 'O‘zbekcha', flag: '🇺🇿' },
   { code: 'tr', name: 'Turkish', native: 'Türkçe', flag: '🇹🇷' },
   { code: 'ur', name: 'Urdu', native: 'اردو', flag: '🇵🇰' },

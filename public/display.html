@@ -99,12 +99,32 @@
       font-size: 0.9rem;
     }
 
+    .left-status-wrapper {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      padding-right: 0.75rem;
+    }
+
+    #stage-status-banner {
+      display: none;
+      max-width: 100%;
+      padding: 0.3rem 0.95rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    }
+
     /* Center Mosque Brand & Layout Switcher */
     .center-brand-wrapper {
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      transform: translate(-50%, -50%);
+      flex: 0 0 auto;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -191,9 +211,13 @@
 
     /* Right Controls: Target Language & Fullscreen */
     .right-controls-wrapper {
+      flex: 1 1 0;
+      min-width: 0;
       display: flex;
       align-items: center;
+      justify-content: flex-end;
       gap: 0.65rem;
+      padding-left: 0.75rem;
     }
 
     /* Right Target Language Dropdown */
@@ -549,11 +573,7 @@
   </style>
 <body style="background:#030711; color:#ffffff; height:100%; margin:0; padding:0; overflow:hidden;">
 
-  <!-- Visual TV Boot Status & Error Display -->
-  <div id="boot-msg" style="position:fixed; left:0; right:0; top:42%; text-align:center; font-size:24px; font-weight:600; color:#94a3b8; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; pointer-events:none; z-index:9998; padding:0 20px;">
-    <div style="margin-bottom:14px;"><img src="/logo-icon.png" alt="Mishkah.ai" style="width:52px; height:52px; border-radius:14px; box-shadow:0 0 24px rgba(16,185,129,0.45); display:inline-block; vertical-align:middle;" /></div>
-    <div id="boot-msg-text">Connecting to Live TV Display…</div>
-  </div>
+  <!-- Visual TV Error Display -->
   <div id="boot-err" style="display:none; position:fixed; left:20px; right:20px; bottom:20px; padding:16px 20px; background:#7f1d1d; color:#fff; font:14px monospace; white-space:pre-wrap; z-index:9999; border-radius:8px; box-shadow:0 4px 20px rgba(0,0,0,0.7);">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <span style="font-weight:bold;">Display Notice</span>
@@ -564,7 +584,12 @@
 
   <!-- Top Bar (Clean & Distraction-Free Normal TV Screen) -->
   <header id="topbar">
-    <div style="min-width: 100px;"></div>
+    <!-- Top Left: Floating Status Banner (Live / Paused / Ended state) -->
+    <div class="left-status-wrapper">
+      <div id="stage-status-banner">
+        <span id="stage-status-text">Translation Paused</span>
+      </div>
+    </div>
 
     <!-- Center: Mosque Brand -->
     <div class="center-brand-wrapper">
@@ -579,11 +604,6 @@
       <button id="btn-fullscreen" onclick="toggleFullscreen()" title="Toggle Fullscreen">⛶ Fullscreen</button>
     </div>
   </header>
-
-  <!-- Floating Status Banner (Paused / Ended state) -->
-  <div id="stage-status-banner" style="display: none; position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 95; padding: 0.35rem 1.25rem; border-radius: 999px; font-size: 0.84rem; font-weight: 700; letter-spacing: 0.04em; backdrop-filter: blur(12px); box-shadow: 0 4px 20px rgba(0,0,0,0.5);">
-    <span id="stage-status-text">Translation Paused</span>
-  </div>
 
   <!-- Split Screen Stage -->
   <main id="stage">

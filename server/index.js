@@ -102,7 +102,7 @@ async function processTranscript({ text, isFinal, source, sessionId }) {
   const ayahMatch = null;
 
   // Step 2: Multi-language Translation — always runs
-  const targetLanguages = ['en', 'uz', 'bn', 'ur', 'fr', 'zh', 'zh-TW', 'tr', 'id', 'so'];
+  const targetLanguages = ['en', 'ar', 'uz', 'bn', 'ur', 'fr', 'zh', 'zh-TW', 'tr', 'id', 'so'];
   const translations = await translationService.translateMultiple(cleanArabic, targetLanguages);
 
   // Step 3: Low-Latency Spoken Audio Generation for Earbuds (Cartesia / Sonic)

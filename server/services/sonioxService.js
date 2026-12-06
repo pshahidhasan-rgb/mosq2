@@ -19,6 +19,11 @@
 
 const WebSocket = require('ws');
 const EventEmitter = require('events');
+const {
+  SONIOX_ASMA_UL_HUSNA_TERMS,
+  SONIOX_CONTEXT_TEXT,
+  postProcessTranslation
+} = require('./islamicTerms');
 
 const SONIOX_WS_ENDPOINT = 'wss://stt-rt.soniox.com/transcribe-websocket';
 const DEFAULT_MODEL = process.env.SONIOX_MODEL || 'stt-rt-v5';
@@ -82,7 +87,8 @@ const GLOSSARY = {
     { source: 'سبحان الله', target: 'SubhanAllah' },
     { source: 'الحمد لله', target: 'Alhamdulillah' },
     { source: 'إن شاء الله', target: "In sha' Allah" },
-    { source: 'الله أكبر', target: 'Allahu Akbar' },
+    { source: 'الله أكبر', target: 'Allah is the Greatest' },
+    { source: 'الله اكبر', target: 'Allah is the Greatest' },
     { source: 'خطبة', target: 'Khutbah' },
     { source: 'مسجد', target: 'Masjid' },
     { source: 'إمام', target: 'Imam' },
@@ -267,6 +273,29 @@ class SonioxGateManager extends EventEmitter {
    */
   buildConfig(lang, sessionId = 'default') {
     const sonioxLang = SONIOX_LANG_MAP[lang] || lang;
+    const isLatinOutput = ['en', 'fr', 'tr', 'id', 'es', 'de', 'it', 'pt', 'uz', 'so'].includes(sonioxLang);
+    const baseGlossary = GLOSSARY[lang] || GLOSSARY[sonioxLang] || [];
+    const translationTerms = isLatinOutput
+      ? [...baseGlossary, ...SONIOX_ASMA_UL_HUSNA_TERMS]
+      : baseGlossary;
+
+    const context = {
+      general: [
+        { key: 'domain', value: 'Islamic sermon (Khutbah)' },
+        { key: 'setting', value: 'Friday prayer in a mosque' }
+      ],
+      terms: ['خطبة', 'الجمعة', 'التقوى', 'رسول الله'],
+      translation_terms: translationTerms
+    };
+
+    if (sonioxLang !== 'ar') {
+      context.general.push(
+        { key: 'takbir_rule', value: 'Translate الله أكبر by meaning (Allah is the Greatest), never transliterate as Allahu Akbar.' },
+        { key: 'names_of_allah', value: 'Preserve the 99 Names of Allah (Asma ul-Husna) in transliterated form rather than translating their meanings.' }
+      );
+      context.text = SONIOX_CONTEXT_TEXT;
+    }
+
     const config = {
       api_key: this.apiKey,
       model: DEFAULT_MODEL,
@@ -274,14 +303,7 @@ class SonioxGateManager extends EventEmitter {
       sample_rate: SAMPLE_RATE,
       num_channels: NUM_CHANNELS,
       enable_endpoint_detection: true, // Used as commit hint, never as display gate
-      context: {
-        general: [
-          { key: 'domain', value: 'Islamic sermon (Khutbah)' },
-          { key: 'setting', value: 'Friday prayer in a mosque' }
-        ],
-        terms: ['خطبة', 'الجمعة', 'التقوى', 'رسول الله'],
-        translation_terms: GLOSSARY[lang] || []
-      },
+      context,
       translation: {
         type: 'one_way',
         target_language: sonioxLang
@@ -689,15 +711,24 @@ class SonioxGateManager extends EventEmitter {
         if (isSpecialToken(t.text)) continue;
 
         const isTr = t.translation_status === 'translation';
+        const isSameLangPassthrough = t.translation_status === 'none' && t.language && t.language === gate.lang;
         const tokenText = t.text;
         if (t.is_final) {
           // FINAL: append permanently once
-          if (isTr) gate.stableTr += tokenText;
-          else gate.stableOr += tokenText;
+          if (isTr) {
+            gate.stableTr += tokenText;
+          } else {
+            gate.stableOr += tokenText;
+            if (isSameLangPassthrough) gate.stableTr += tokenText;
+          }
         } else {
           // NON-FINAL: provisional tail, replaced every message
-          if (isTr) liveTr += tokenText;
-          else liveOr += tokenText;
+          if (isTr) {
+            liveTr += tokenText;
+          } else {
+            liveOr += tokenText;
+            if (isSameLangPassthrough) liveTr += tokenText;
+          }
         }
       }
 
@@ -791,7 +822,7 @@ class SonioxGateManager extends EventEmitter {
       : [gate.lang];
 
     for (const subLang of targets) {
-      let subTranslated = translated;
+      let subTranslated = postProcessTranslation(translated, subLang);
       if (subLang === 'zh-TW' && s2t) {
         subTranslated = s2t(subTranslated);
       }
@@ -856,9 +887,9 @@ class SonioxGateManager extends EventEmitter {
       const targetSeq = (this.getSessionSeq(gate.sessionId) || gate.seq) + 1;
 
       for (const subLang of targets) {
-        let subTranslatedFull = translatedFull;
-        let subLive = gate.liveTr;
-        let subStable = gate.stableTr;
+        let subTranslatedFull = postProcessTranslation(translatedFull, subLang);
+        let subLive = postProcessTranslation(gate.liveTr, subLang);
+        let subStable = postProcessTranslation(gate.stableTr, subLang);
         if (subLang === 'zh-TW' && s2t) {
           subTranslatedFull = s2t(subTranslatedFull);
           subLive = s2t(subLive);

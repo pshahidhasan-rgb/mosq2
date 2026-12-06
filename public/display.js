@@ -132,7 +132,7 @@
   }
 
   // ─── CONSTANTS & CONFIGURATION ───
-  var VALID_LANGS = ['en', 'uz', 'tr', 'ur', 'bn', 'fr', 'zh', 'zh-TW', 'id', 'so'];
+  var VALID_LANGS = ['en', 'ar', 'uz', 'tr', 'ur', 'bn', 'fr', 'zh', 'zh-TW', 'id', 'so'];
   var VALID_SOURCE_LANGS = ['auto', 'ar', 'en', 'uz', 'tr', 'ur', 'bn', 'fr', 'zh', 'zh-TW', 'id', 'so'];
 
   var LANG_BCP47_MAP = {
@@ -253,8 +253,6 @@
   }
 
   // ─── DOM ELEMENT REFERENCES ───
-  var bootMsgEl = null;
-  var bootMsgTextEl = null;
   var bootErrEl = null;
   var mosqueNameEl = null;
   var stageStatusBanner = null;
@@ -265,14 +263,13 @@
   var screenModeSelect = null;
   var arabicCol = null;
   var arabicFeed = null;
+  var transCol = null;
   var transFeed = null;
   var qrImg = null;
   var qrWidget = null;
   var btnFullscreen = null;
 
   function initDomReferences() {
-    bootMsgEl = document.getElementById('boot-msg');
-    bootMsgTextEl = document.getElementById('boot-msg-text');
     bootErrEl = document.getElementById('boot-err');
     mosqueNameEl = document.getElementById('mosque-name');
     stageStatusBanner = document.getElementById('stage-status-banner');
@@ -283,6 +280,7 @@
     screenModeSelect = document.getElementById('screen-mode-select');
     arabicCol = document.getElementById('arabic-col');
     arabicFeed = document.getElementById('arabic-feed');
+    transCol = document.getElementById('trans-col');
     transFeed = document.getElementById('trans-feed');
     qrImg = document.getElementById('qr-img');
     qrWidget = document.getElementById('qr-widget');
@@ -548,13 +546,34 @@
     }
   }
 
+  function applyTranslationParagraphStyle(el) {
+    if (!el) return;
+    var isRtl = targetLang === 'ar' || targetLang === 'ur';
+    el.style.direction = isRtl ? 'rtl' : 'ltr';
+    el.style.textAlign = isRtl ? 'right' : 'left';
+    el.style.fontFamily = isRtl ? "'Amiri', 'Traditional Arabic', serif" : "'Plus Jakarta Sans', sans-serif";
+  }
+
+  function updateTargetColumnStyling() {
+    if (!transCol) return;
+    var isRtl = targetLang === 'ar' || targetLang === 'ur';
+    transCol.style.direction = isRtl ? 'rtl' : 'ltr';
+    transCol.style.textAlign = isRtl ? 'right' : 'left';
+
+    var placeholder = transFeed ? transFeed.querySelector('.idle-placeholder') : null;
+    if (placeholder) {
+      if (targetLang === 'ar') placeholder.textContent = 'في انتظار بدء الخطبة...';
+      else if (targetLang === 'ur') placeholder.textContent = 'ترجمہ شروع ہونے کا انتظار ہے...';
+      else placeholder.textContent = 'Waiting for sermon to begin...';
+    }
+  }
+
   // ─── UI STATUS & BANNER ───
   function updateTVStatusUI(status, mosqueName) {
     if (mosqueName) currentMosqueName = mosqueName;
     if (mosqueNameEl) mosqueNameEl.textContent = currentMosqueName;
 
     if (status === 'active') {
-      if (bootMsgEl) bootMsgEl.style.display = 'none';
       if (document.body && document.body.className.indexOf('session-active') === -1) {
         document.body.className = (document.body.className + ' session-active').replace(/\s+/g, ' ');
       }
@@ -568,7 +587,7 @@
         stageStatusBanner.style.background = 'rgba(16, 185, 129, 0.2)';
         stageStatusBanner.style.border = '1px solid rgba(16, 185, 129, 0.4)';
         stageStatusBanner.style.color = '#34d399';
-        if (stageStatusText) stageStatusText.textContent = currentMosqueName + ' — LIVE';
+        if (stageStatusText) stageStatusText.textContent = 'Translation Live';
       }
     } else {
       if (document.body) {
@@ -581,7 +600,7 @@
           stageStatusBanner.style.background = 'rgba(245, 158, 11, 0.25)';
           stageStatusBanner.style.border = '1px solid rgba(245, 158, 11, 0.4)';
           stageStatusBanner.style.color = '#fde68a';
-          if (stageStatusText) stageStatusText.textContent = currentMosqueName + ' — Live Translation Paused';
+          if (stageStatusText) stageStatusText.textContent = 'Live Translation Paused';
         }
       } else if (status === 'ended') {
         if (liveDotIndicator) liveDotIndicator.style.display = 'none';
@@ -590,17 +609,11 @@
           stageStatusBanner.style.background = 'rgba(239, 68, 68, 0.25)';
           stageStatusBanner.style.border = '1px solid rgba(239, 68, 68, 0.4)';
           stageStatusBanner.style.color = '#fca5a5';
-          if (stageStatusText) stageStatusText.textContent = currentMosqueName + ' — Session Ended';
+          if (stageStatusText) stageStatusText.textContent = 'Session Ended';
         }
       } else {
         if (liveDotIndicator) liveDotIndicator.style.display = 'none';
         if (stageStatusBanner) stageStatusBanner.style.display = 'none';
-        if (bootMsgEl && (!sessionId || isAutoDiscovering)) {
-          bootMsgEl.style.display = 'block';
-          if (bootMsgTextEl) {
-            bootMsgTextEl.textContent = 'Waiting for sermon to begin at ' + currentMosqueName + '…';
-          }
-        }
       }
     }
   }
@@ -620,6 +633,7 @@
     }
     if (transFeed) {
       transFeed.innerHTML = isLive ? '' : '<div class="idle-placeholder">Waiting for sermon to begin...</div>';
+      if (!isLive) updateTargetColumnStyling();
     }
   }
 
@@ -695,6 +709,7 @@
     if (recentFeedItems.length === 0) {
       if (!isLive) {
         transFeed.innerHTML = '<div class="idle-placeholder">Waiting for sermon to begin...</div>';
+        updateTargetColumnStyling();
       }
     } else {
       for (var i = 0; i < recentFeedItems.length; i++) {
@@ -705,6 +720,7 @@
         if (item.seq) {
           pTrans.setAttribute('data-seq', 'seq_' + item.seq);
         }
+        applyTranslationParagraphStyle(pTrans);
         var text = getValidTranslationText(item.transObj, targetLang);
         pTrans.textContent = text || '…';
         transFeed.appendChild(pTrans);
@@ -778,6 +794,7 @@
       if (seqKey) {
         pTrans.setAttribute('data-seq', seqKey);
       }
+      applyTranslationParagraphStyle(pTrans);
       pTrans.textContent = displayTrans || '…';
       transFeed.appendChild(pTrans);
 
@@ -826,6 +843,7 @@
           exA.className = exA.className.replace(/\bstreaming\b/g, '').replace(/\s+/g, ' ');
         }
         if (exT && displayTrans) {
+          applyTranslationParagraphStyle(exT);
           exT.textContent = displayTrans;
           exT.className = exT.className.replace(/\b(streaming|translating-placeholder)\b/g, '').replace(/\s+/g, ' ');
           if (isTvAudioEnabled && isLive && !spokenSeqs[seqKey]) {
@@ -858,6 +876,7 @@
         }
       }
       if (streamingTrans) {
+        applyTranslationParagraphStyle(streamingTrans);
         streamingTrans.className = streamingTrans.className.replace(/\b(streaming|translating-placeholder)\b/g, '').replace(/\s+/g, ' ');
         if (displayTrans) {
           streamingTrans.textContent = displayTrans;
@@ -1020,6 +1039,7 @@
           // Stale provisional partial arrived after finalization: ignore to prevent rollback
         } else {
           currentTrans.className = currentTrans.className.replace(/\btranslating-placeholder\b/g, '').replace(/\s+/g, ' ');
+          applyTranslationParagraphStyle(currentTrans);
           if (isReplacement) {
             currentTrans.textContent = safeTrimStart(transContent);
           } else {
@@ -1046,6 +1066,7 @@
         if (seqKey) {
           currentTrans.setAttribute('data-seq', seqKey);
         }
+        applyTranslationParagraphStyle(currentTrans);
         currentTrans.textContent = safeTrimStart(transContent);
         transFeed.appendChild(currentTrans);
         if (isFinal && isTvAudioEnabled && currentTrans.textContent && currentTrans.textContent !== '…' && (!seqKey || !spokenSeqs[seqKey])) {
@@ -1234,6 +1255,7 @@
             if (data.session.tvLanguage && !getQueryParam('lang')) {
               targetLang = data.session.tvLanguage;
               if (targetLangSelect) targetLangSelect.value = targetLang;
+              updateTargetColumnStyling();
               initQRCode();
             }
             if (data.session.tvScreenMode && !getQueryParam('mode')) {
@@ -1262,6 +1284,7 @@
                 targetLang = data.tvTargetLang;
                 if (targetLangSelect) targetLangSelect.value = targetLang;
                 try { localStorage.setItem('mosq_tv_lang', targetLang); } catch (_) {}
+                updateTargetColumnStyling();
                 initQRCode();
                 reRenderTranslationFeed();
                 fetchBackfilledHistory(targetLang);
@@ -1357,6 +1380,7 @@
             targetLang = data.tvLanguage;
             if (targetLangSelect) targetLangSelect.value = targetLang;
             try { localStorage.setItem('mosq_tv_lang', targetLang); } catch (_) {}
+            updateTargetColumnStyling();
             initQRCode();
             reRenderTranslationFeed();
           }
@@ -1447,6 +1471,7 @@
     initDomReferences();
     initQRCode();
     updateSourceColumnStyling();
+    updateTargetColumnStyling();
     applyScreenMode(screenMode);
 
     // Restore font size from storage
@@ -1481,6 +1506,7 @@
         if (sessionTvLang && safeIncludes(VALID_LANGS, sessionTvLang) && !getQueryParam('lang')) {
           targetLang = sessionTvLang;
           if (targetLangSelect) targetLangSelect.value = targetLang;
+          updateTargetColumnStyling();
           initQRCode();
         }
 
@@ -1577,6 +1603,7 @@
         targetLang = targetLangSelect.value;
         userExplicitlySelectedLang = true;
         try { localStorage.setItem('mosq_tv_lang', targetLang); } catch (_) {}
+        updateTargetColumnStyling();
         initQRCode();
         if (ws && ws.readyState === 1) {
           try {

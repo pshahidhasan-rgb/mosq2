@@ -7,7 +7,10 @@
  * Includes comprehensive normalized dictionary for instantaneous canonical matching
  */
 
+const { protectIslamicTerms, restoreIslamicTerms } = require('./islamicTerms');
+
 const hasArabicScript = (text) => /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text || '');
+const hasUrduSpecificChars = (text) => /[\u0679\u067E\u0686\u0688\u0691\u0698\u06A9\u06AF\u06BA\u06BE\u06C1\u06D2]/.test(text || '');
 
 function isRawArabicLeak(str) {
   if (!str || typeof str !== 'string') return false;
@@ -217,6 +220,7 @@ const NORMALIZED_DICTIONARY_ENTRIES = Object.entries(SERMON_DICTIONARY).map(([or
 
 const LANGUAGE_NAMES = {
   en: 'English',
+  ar: 'Arabic',
   uz: 'Uzbek',
   tr: 'Turkish',
   ur: 'Urdu',
@@ -379,13 +383,22 @@ class TranslationService {
       this.cache.delete(cacheKey);
     }
 
+    // Short-circuit: if target is Arabic and input is already pure Arabic (not Urdu/non-Arabic)
+    const isArabicSource = isRawArabicLeak(cleanText) && !hasUrduSpecificChars(cleanText);
+    if (targetLang === 'ar' && isArabicSource) {
+      this.cache.set(cacheKey, cleanText);
+      return cleanText;
+    }
+
     // Check predefined sermon dictionary with Arabic orthography normalization (0ms canonical match)
-    // Guard: Only match against Arabic dictionary if input actually contains Arabic script!
+    // Guard: Only match against Arabic dictionary if input actually contains Arabic script,
+    // and avoid matching single words (e.g. "الرحمن") against multi-word canonical openings!
     if (hasArabicScript(cleanText)) {
       const normalizedInput = normalizeArabic(cleanText);
       if (normalizedInput && normalizedInput.length >= 3) {
         for (const { normKey, transMap } of NORMALIZED_DICTIONARY_ENTRIES) {
-          if (normKey && (normalizedInput.includes(normKey) || (normalizedInput.length >= 6 && normKey.includes(normalizedInput)))) {
+          const isReverseSubMatch = normalizedInput.length >= Math.max(12, Math.floor(normKey.length * 0.7)) && normKey.includes(normalizedInput);
+          if (normKey && (normalizedInput.includes(normKey) || isReverseSubMatch)) {
             if (transMap[targetLang]) {
               const canonical = transMap[targetLang];
               this.cache.set(cacheKey, canonical);
@@ -395,6 +408,19 @@ class TranslationService {
         }
       }
     }
+
+    // Protect Takbir ("الله أكبر" -> meaning) and 99 Names of Allah (direct Names) with 0ms local pass
+    const { protectedText, replacements } = protectIslamicTerms(cleanText, targetLang);
+    if (replacements.length > 0 && !hasArabicScript(protectedText)) {
+      const directResult = restoreIslamicTerms(protectedText, replacements, targetLang);
+      if (this._isValidTranslation(directResult, targetLang)) {
+        this.cache.set(cacheKey, directResult);
+        return directResult;
+      }
+    }
+
+    // Infer Arabic source explicitly when input is Arabic script (prevents sl=auto confusion on __ASMAi__ placeholders)
+    const inferredSourceLang = (hasArabicScript(cleanText) && !hasUrduSpecificChars(cleanText)) ? 'ar' : 'auto';
 
     // Priority 1: DeepL (for supported languages: en, fr, zh, zh-TW, tr)
     const deeplSupportedNatively = ['en', 'fr', 'zh', 'zh-TW', 'tr'];
@@ -410,7 +436,7 @@ class TranslationService {
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({
-            text: [cleanText],
+            text: [protectedText],
             target_lang: target,
             source_lang: 'AR'
           })
@@ -418,7 +444,8 @@ class TranslationService {
 
         if (res.ok) {
           const data = await res.json();
-          const translated = data.translations?.[0]?.text;
+          const rawTranslated = data.translations?.[0]?.text;
+          const translated = restoreIslamicTerms(rawTranslated, replacements, targetLang);
           if (this._isValidTranslation(translated, targetLang)) {
             this.cache.set(cacheKey, translated);
             return translated;
@@ -431,7 +458,8 @@ class TranslationService {
 
     // Priority 2: Google Translate GTX (primary dynamic neural engine for all languages including Uzbek & Somali)
     try {
-      const trans = await this._fetchGoogleGtx(cleanText, targetLang, 'auto');
+      const rawTrans = await this._fetchGoogleGtx(protectedText, targetLang, inferredSourceLang);
+      const trans = restoreIslamicTerms(rawTrans, replacements, targetLang);
       if (this._isValidTranslation(trans, targetLang)) {
         this.cache.set(cacheKey, trans);
         return trans;
@@ -440,7 +468,8 @@ class TranslationService {
 
     // Priority 3: Google Clients5 Dict-Chrome endpoint
     try {
-      const trans = await this._fetchGoogleClients5(cleanText, targetLang, 'auto');
+      const rawTrans = await this._fetchGoogleClients5(protectedText, targetLang, inferredSourceLang);
+      const trans = restoreIslamicTerms(rawTrans, replacements, targetLang);
       if (this._isValidTranslation(trans, targetLang)) {
         this.cache.set(cacheKey, trans);
         return trans;
@@ -449,7 +478,8 @@ class TranslationService {
 
     // Priority 4: MyMemory Translation API
     try {
-      const trans = await this._fetchMyMemory(cleanText, targetLang, 'ar');
+      const rawTrans = await this._fetchMyMemory(protectedText, targetLang, 'ar');
+      const trans = restoreIslamicTerms(rawTrans, replacements, targetLang);
       if (this._isValidTranslation(trans, targetLang)) {
         this.cache.set(cacheKey, trans);
         return trans;
