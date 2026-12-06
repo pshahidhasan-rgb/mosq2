@@ -232,7 +232,7 @@ const CONTEXTUAL_PAIR_KEYS = new Set([
  * Strip surrounding Arabic punctuation from a word token while preserving prefix/suffix.
  */
 function splitWordPunctuation(token) {
-  const match = token.match(/^([^\u0600-\u06FF]*)(.*?)([^\u0600-\u06FF]*)$/);
+  const match = token.match(/^([^\u0621-\u064A\u064B-\u065F\u0670\u0671a-zA-Z0-9_]*)(.*?)([^\u0621-\u064A\u064B-\u065F\u0670\u0671a-zA-Z0-9_]*)$/);
   if (!match) return { lead: '', core: token, trail: '' };
   return { lead: match[1], core: match[2], trail: match[3] };
 }

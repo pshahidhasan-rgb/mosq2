@@ -32,6 +32,7 @@
       --divider: rgba(255, 255, 255, 0.08);
       --text-muted: rgba(255, 255, 255, 0.38);
       --tv-font-scale: 1;
+      --tv-layout-scale: 1;
     }
 
     html, body {
@@ -266,16 +267,85 @@
       display: none !important;
     }
     body.screen-mode-trans-only #trans-col {
-      flex: 1 1 100% !important;
-      max-width: 100% !important;
+      flex: 1 1 100%;
+      max-width: 100%;
       border: none !important;
-      padding: 2.5rem 5rem 13rem !important;
+      padding: 2.5rem 5rem 13rem;
       background: radial-gradient(circle at 50% 90%, rgba(59, 130, 246, 0.03) 0%, transparent 70%);
     }
     body.screen-mode-trans-only #trans-col .feed-container {
       max-width: 1100px;
       margin-left: auto;
       margin-right: auto;
+    }
+
+    /* ─── TV SCREEN TEXT ALIGNMENT (Left / Center / Right) & AUTO SCALING ─── */
+    body.tv-align-left #arabic-col .para-item,
+    body.tv-align-left #trans-col .para-item {
+      text-align: left;
+    }
+    body.tv-align-center #arabic-col .para-item,
+    body.tv-align-center #trans-col .para-item {
+      text-align: center;
+    }
+    body.tv-align-right #arabic-col .para-item,
+    body.tv-align-right #trans-col .para-item {
+      text-align: right;
+    }
+
+    @media (min-width: 900px) {
+      /* Split Screen side-docking: shrink width cleanly and apply --tv-layout-scale via JS */
+      body:not(.screen-mode-trans-only).tv-align-left #stage {
+        left: 0;
+        right: auto;
+        width: 64%;
+        max-width: 64%;
+        border-right: 1px solid var(--divider);
+      }
+      body:not(.screen-mode-trans-only).tv-align-right #stage {
+        left: auto;
+        right: 0;
+        width: 64%;
+        max-width: 64%;
+        border-left: 1px solid var(--divider);
+      }
+      body:not(.screen-mode-trans-only).tv-align-left #arabic-col,
+      body:not(.screen-mode-trans-only).tv-align-left #trans-col,
+      body:not(.screen-mode-trans-only).tv-align-right #arabic-col,
+      body:not(.screen-mode-trans-only).tv-align-right #trans-col {
+        padding: 2rem 2rem 13rem;
+      }
+
+      /* Translation-Only positioning: left / center / right stage region */
+      body.screen-mode-trans-only.tv-align-center #stage {
+        justify-content: center;
+      }
+      body.screen-mode-trans-only.tv-align-left #stage {
+        justify-content: flex-start;
+      }
+      body.screen-mode-trans-only.tv-align-left #trans-col {
+        flex: 0 0 62%;
+        max-width: 62%;
+        padding: 2.5rem 3.5rem 13rem;
+      }
+      body.screen-mode-trans-only.tv-align-left #trans-col .feed-container {
+        max-width: 100%;
+        margin-left: 0;
+        margin-right: auto;
+      }
+      body.screen-mode-trans-only.tv-align-right #stage {
+        justify-content: flex-end;
+      }
+      body.screen-mode-trans-only.tv-align-right #trans-col {
+        flex: 0 0 62%;
+        max-width: 62%;
+        padding: 2.5rem 3.5rem 13rem;
+      }
+      body.screen-mode-trans-only.tv-align-right #trans-col .feed-container {
+        max-width: 100%;
+        margin-left: auto;
+        margin-right: 0;
+      }
     }
 
     /* ─── MAIN STAGE: 2 SPLIT COLUMNS ─── */
@@ -319,7 +389,7 @@
     .feed-container {
       display: flex;
       flex-direction: column;
-      gap: calc(1.15rem * var(--tv-font-scale, 1));
+      gap: calc(1.15rem * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
       width: 100%;
       margin-top: auto;
       transition: transform 0.4s ease;
@@ -343,14 +413,14 @@
     }
     #arabic-col .para-item.history {
       font-size: 1.3rem;
-      font-size: calc(clamp(1.1rem, 1.5vw, 1.45rem) * var(--tv-font-scale, 1));
+      font-size: calc(clamp(1.1rem, 1.5vw, 1.45rem) * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
       color: #ffffff;
       font-weight: 500;
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
     }
     #arabic-col .para-item.current {
       font-size: 1.7rem;
-      font-size: calc(clamp(1.4rem, 2.1vw, 2rem) * var(--tv-font-scale, 1));
+      font-size: calc(clamp(1.4rem, 2.1vw, 2rem) * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
       color: #ffffff;
       font-weight: 700;
       text-shadow: 0 0 28px rgba(255, 255, 255, 0.28);
@@ -367,14 +437,14 @@
     }
     #trans-col .para-item.history {
       font-size: 1.1rem;
-      font-size: calc(clamp(0.95rem, 1.25vw, 1.2rem) * var(--tv-font-scale, 1));
+      font-size: calc(clamp(0.95rem, 1.25vw, 1.2rem) * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
       color: #ffffff;
       font-weight: 500;
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
     }
     #trans-col .para-item.current {
       font-size: 1.45rem;
-      font-size: calc(clamp(1.2rem, 1.7vw, 1.65rem) * var(--tv-font-scale, 1));
+      font-size: calc(clamp(1.2rem, 1.7vw, 1.65rem) * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
       color: #ffffff;
       font-weight: 600;
       text-shadow: 0 0 28px rgba(255, 255, 255, 0.28);

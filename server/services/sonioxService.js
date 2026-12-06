@@ -719,18 +719,20 @@ class SonioxGateManager extends EventEmitter {
         const isSameLangPassthrough = t.translation_status === 'none' && t.language && t.language === gate.lang;
         const tokenText = t.text;
         if (t.is_final) {
-          // Seal previous buffer when speech transitions between Arabic (Du'a/Ayah) and non-Arabic speech
-          if (t.language && gate.lastFinalLang && t.language !== gate.lastFinalLang) {
-            const wasArabic = gate.lastFinalLang === 'ar';
-            const isArabicNow = t.language === 'ar';
-            if (wasArabic !== isArabicNow && gate.stableTr.trim().length >= 15) {
-              this.commitCompletedSentences(gate);
-              if (gate.stableTr.trim().length >= 15 || gate.stableOr.trim().length >= 15) {
-                this.commit(gate, 'language-switch', false);
+          // Track SPOKEN language transitions only (!isTr) so translation tokens never split their own original pair
+          if (!isTr && t.language) {
+            if (gate.lastSpokenLang && gate.lastSpokenLang !== t.language) {
+              const wasArabic = gate.lastSpokenLang === 'ar';
+              const isArabicNow = t.language === 'ar';
+              if (wasArabic !== isArabicNow && (gate.stableTr.trim().length >= 15 || gate.stableOr.trim().length >= 15)) {
+                this.commitCompletedSentences(gate);
+                if (gate.stableTr.trim().length >= 15 || gate.stableOr.trim().length >= 15) {
+                  this.commit(gate, 'language-switch', false);
+                }
               }
             }
+            gate.lastSpokenLang = t.language;
           }
-          if (t.language) gate.lastFinalLang = t.language;
 
           // FINAL: append permanently once
           if (isTr) {
@@ -753,10 +755,9 @@ class SonioxGateManager extends EventEmitter {
       gate.liveTr = liveTr;
       gate.liveOr = liveOr;
 
+      this.commitCompletedSentences(gate);
       if (endpoint) {
         this.commit(gate, 'endpoint', /* includeLive */ false);
-      } else {
-        this.commitCompletedSentences(gate);
       }
 
       // Schedule partial streaming token update (throttled to ~60ms)
@@ -800,14 +801,20 @@ class SonioxGateManager extends EventEmitter {
     invocationRe.lastIndex = 0;
     while ((m = invocationRe.exec(head)) !== null) {
       const startOfNext = m.index + m[0].length - m[1].length;
-      if (head.slice(0, startOfNext).trim().length >= 22) {
+      const headPrefix = head.slice(0, startOfNext).trim();
+      const hasPunctBeforeNext = /[,،;؛.!?؟]\s*$/.test(head.slice(m.index, startOfNext));
+      const isBareVocativeOnly = /^(?:O\s+(?:Allah|our\s+Lord)|Our\s+Lord|Ya\s+(?:Allah|Rabb)|اللهم|ربنا)[,،;؛\s]*$/i.test(headPrefix);
+      const minLen = hasPunctBeforeNext ? 12 : 22;
+      if (!isBareVocativeOnly && headPrefix.length >= minLen) {
         bestEarly = { cut: startOfNext, reason: 'dua-petition' };
         break;
       }
     }
 
-    // Clause comma split for long continuous Du'a segments (keeping trailing ", O Lord of the worlds" attached)
-    if (head.length >= 52) {
+    // Clause comma split ONLY for long continuous sentences/Du'as (>75 chars without a sentence end)
+    // so short cohesive sermon sentences ("Dear brothers and sisters, raise your hands.") stay in one card.
+    const needsClauseBreak = !firstHard || firstHard.cut > 75;
+    if (needsClauseBreak && head.length >= 52) {
       CLAUSE_END.lastIndex = 0;
       while ((m = CLAUSE_END.exec(head)) !== null) {
         const cut = m.index + m[0].length;
@@ -851,23 +858,76 @@ class SonioxGateManager extends EventEmitter {
       const segmentToCommit = s.slice(0, cut);
       const remainingTr = s.slice(cut);
       const cutRatio = cut / s.length;
-      const arabicToCommit = this.takeArabicPrefix(gate, remainingTr.trim().length > 0 ? cutRatio : 1);
+      const arabicToCommit = this.takeArabicPrefix(gate, remainingTr.trim().length > 0 ? cutRatio : 1, segmentToCommit, remainingTr);
 
       gate.stableTr = remainingTr.trimStart();
       this.emitCommit(gate, segmentToCommit, arabicToCommit, reason);
     }
   }
 
-  takeArabicPrefix(gate, cutRatio = 1) {
+  /**
+   * Collect clean petition/sentence boundary offsets in original Arabic/source text.
+   */
+  collectSourceBoundaries(ar) {
+    if (!ar || ar.length < 10) return [];
+    const cuts = [];
+    const boundaryRe = /[.!?؟؛。۔،,;]\s*/g;
+    let m;
+    while ((m = boundaryRe.exec(ar)) !== null) {
+      const idx = m.index + m[0].length;
+      const before = ar.slice(0, m.index).trim();
+      const after = ar.slice(idx).trim();
+      if (before.length >= 10 && after.length >= 10) {
+        cuts.push(idx);
+      }
+    }
+    const duaRe = /\s+(?=(?:اللهم|ربنا|يا\s+رب)\b)/g;
+    while ((m = duaRe.exec(ar)) !== null) {
+      const idx = m.index + 1;
+      const before = ar.slice(0, m.index).trim();
+      const after = ar.slice(idx).trim();
+      if (before.length >= 10 && after.length >= 10 && !cuts.some(c => Math.abs(c - idx) <= 4)) {
+        cuts.push(idx);
+      }
+    }
+    cuts.sort((a, b) => a - b);
+    return cuts;
+  }
+
+  takeArabicPrefix(gate, cutRatio = 1, segmentTr = '', remainingTr = '') {
     const ar = gate.stableOr || '';
     if (!ar) return '';
+
+    const hasArabicChars = /[\u0600-\u06FF]/.test(ar);
+    const arBoundaries = this.collectSourceBoundaries(ar);
+    const totalTrLen = (segmentTr ? segmentTr.length : 0) + (remainingTr ? remainingTr.length : 0);
+
+    // Detect if Soniox finalized multiple Arabic Du'a clauses BEFORE their English NMT translations arrived:
+    // If remainingTr is empty but gate.stableOr still holds extra sentences beyond segmentTr, avoid stealing them!
+    let targetIdx = null;
     if (cutRatio >= 0.92) {
-      gate.stableOr = '';
-      return ar;
+      const liveAhead = Boolean(gate.liveTr && gate.liveTr.trim().length > 0);
+      const trimSegLen = (segmentTr || '').trim().length;
+      const significantlyLongerAr = trimSegLen > 0 && ar.length > Math.max(42, trimSegLen * 1.15);
+      if (arBoundaries.length > 0 && (liveAhead || significantlyLongerAr)) {
+        const expectedScale = hasArabicChars ? 0.72 : 1.0;
+        targetIdx = Math.max(10, Math.min(ar.length - 10, Math.round(trimSegLen * expectedScale)));
+      } else {
+        gate.stableOr = '';
+        return ar;
+      }
+    } else if (segmentTr && hasArabicChars && totalTrLen > 0) {
+      // Count how many distinct translated clauses exist in totalTr vs Arabic boundaries in gate.stableOr
+      const trBoundaries = this.collectSourceBoundaries(segmentTr + remainingTr);
+      if (arBoundaries.length > trBoundaries.length + 1) {
+        targetIdx = Math.max(10, Math.min(ar.length - 10, Math.round(segmentTr.trim().length * 0.72)));
+      }
     }
 
-    // Proportional boundary alignment when multiple clauses arrived before one flush
-    const targetIdx = Math.max(4, Math.min(ar.length - 1, Math.round(ar.length * cutRatio)));
+    // Proportional boundary alignment when synchronized clauses exist
+    if (targetIdx === null) {
+      targetIdx = Math.max(4, Math.min(ar.length - 1, Math.round(ar.length * cutRatio)));
+    }
     const minSearch = Math.max(4, Math.round(targetIdx * 0.45));
     const maxSearch = Math.min(ar.length, Math.round(targetIdx * 1.55));
     const windowSlice = ar.slice(minSearch, maxSearch);
@@ -912,18 +972,17 @@ class SonioxGateManager extends EventEmitter {
   }
 
   commit(gate, reason = 'endpoint', includeLive = false) {
-    const stableTr = gate.stableTr || '';
-    const liveTr = gate.liveTr || '';
-    const stableOr = gate.stableOr || '';
-    const liveOr = gate.liveOr || '';
-    const tr = (stableTr + (includeLive ? liveTr : '')).trim();
-    const ar = (stableOr + (includeLive ? liveOr : '')).trim();
-    gate.stableTr = '';
-    gate.stableOr = '';
     if (includeLive) {
+      if (gate.liveTr) gate.stableTr = (gate.stableTr || '') + gate.liveTr;
+      if (gate.liveOr) gate.stableOr = (gate.stableOr || '') + gate.liveOr;
       gate.liveTr = '';
       gate.liveOr = '';
     }
+    this.commitCompletedSentences(gate);
+    const tr = (gate.stableTr || '').trim();
+    const ar = (gate.stableOr || '').trim();
+    gate.stableTr = '';
+    gate.stableOr = '';
     if (tr || ar) {
       this.emitCommit(gate, tr, ar, reason);
     }

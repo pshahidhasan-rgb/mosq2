@@ -997,7 +997,12 @@ async function startMicrophone() {
     speechRecognition = new SpeechRec();
     speechRecognition.continuous = true;
     speechRecognition.interimResults = false;
-    speechRecognition.lang = 'ar-SA';
+    const webSpeechLangMap = {
+      en: 'en-US', ar: 'ar-SA', uz: 'uz-UZ', tr: 'tr-TR',
+      ur: 'ur-PK', bn: 'bn-BD', fr: 'fr-FR', zh: 'zh-CN',
+      'zh-TW': 'zh-TW', id: 'id-ID', so: 'so-SO'
+    };
+    speechRecognition.lang = webSpeechLangMap[activeSourceLang] || 'ar-SA';
     speechRecognition.maxAlternatives = 1;
 
     let lastProcessedIndex = -1;
@@ -1192,7 +1197,8 @@ async function initConsoleSession(sessionId) {
       syncTvScreenOptionsUI({
         sourceLang: data.sourceLanguage || 'auto',
         tvTargetLang: data.tvLanguage || data.primaryLanguage || 'en',
-        tvScreenMode: data.tvScreenMode || 'split'
+        tvScreenMode: data.tvScreenMode || 'split',
+        tvTextAlign: data.tvTextAlign || 'center'
       });
 
       // Update dynamic links with session primary language
@@ -1315,7 +1321,8 @@ function connectWebSocket(sessionId) {
         syncTvScreenOptionsUI({
           sourceLang: data.sourceLanguage,
           tvTargetLang: data.tvTargetLang,
-          tvScreenMode: data.tvScreenMode
+          tvScreenMode: data.tvScreenMode,
+          tvTextAlign: data.tvTextAlign
         });
       }
       if (data.type === 'SOURCE_LANGUAGE_CHANGED') {
@@ -1453,10 +1460,11 @@ async function deliverNextSentence() {
   deliveryTimer = setTimeout(deliverNextSentence, 4500);
 }
 
-// ─── TV DISPLAY SCREEN CONTROLS (Input Language, Output Language & Screen Type) ───
+// ─── TV DISPLAY SCREEN CONTROLS (Input Language, Output Language, Screen Type & Alignment) ───
 let activeSourceLang = 'auto';
 let activeTvTargetLang = 'en';
 let activeTvScreenMode = 'split';
+let activeTvTextAlign = 'center';
 
 const LANG_DISPLAY_NAMES = {
   auto: 'Auto-Detect Any',
@@ -1478,10 +1486,11 @@ function getAdminTvTargetLangSelect() { return document.getElementById('admin-tv
 function getBadgeCurrentSourceLang() { return document.getElementById('badge-current-source-lang'); }
 function getBadgeCurrentTvLang() { return document.getElementById('badge-current-tv-lang'); }
 function getBadgeCurrentScreenMode() { return document.getElementById('badge-current-screen-mode'); }
+function getBadgeCurrentTextAlign() { return document.getElementById('badge-current-text-align'); }
 function getBtnScreenSplit() { return document.getElementById('btn-screen-split'); }
 function getBtnScreenTransOnly() { return document.getElementById('btn-screen-trans-only'); }
 
-function syncTvScreenOptionsUI({ sourceLang, tvTargetLang, tvScreenMode } = {}) {
+function syncTvScreenOptionsUI({ sourceLang, tvTargetLang, tvScreenMode, tvTextAlign } = {}) {
   if (sourceLang !== undefined && sourceLang !== null) {
     activeSourceLang = sourceLang;
     const select = getAdminSourceLangSelect();
@@ -1540,50 +1549,62 @@ function syncTvScreenOptionsUI({ sourceLang, tvTargetLang, tvScreenMode } = {}) 
       }
     }
   }
+
+  if (tvTextAlign === 'left' || tvTextAlign === 'center' || tvTextAlign === 'right') {
+    activeTvTextAlign = tvTextAlign;
+    const alignBadge = getBadgeCurrentTextAlign();
+    const alignLabels = { left: 'Left', center: 'Center', right: 'Right' };
+    if (alignBadge) alignBadge.textContent = alignLabels[activeTvTextAlign];
+
+    document.querySelectorAll('.btn-tv-align').forEach((btn) => {
+      const isMatch = btn.getAttribute('data-align') === activeTvTextAlign;
+      btn.classList.toggle('active', isMatch);
+      btn.style.borderColor = isMatch ? '#10b981' : 'rgba(148, 163, 184, 0.2)';
+      btn.style.background = isMatch ? 'rgba(16, 185, 129, 0.2)' : 'rgba(30, 41, 59, 0.7)';
+      btn.style.color = isMatch ? '#34d399' : '#f1f5f9';
+    });
+  }
 }
 
 async function updateTvScreenSetting(updates) {
   if (updates.sourceLang !== undefined) activeSourceLang = updates.sourceLang;
   if (updates.tvTargetLang !== undefined) activeTvTargetLang = updates.tvTargetLang;
   if (updates.tvScreenMode !== undefined) activeTvScreenMode = updates.tvScreenMode;
+  if (updates.tvTextAlign !== undefined) activeTvTextAlign = updates.tvTextAlign;
 
   syncTvScreenOptionsUI({
     sourceLang: activeSourceLang,
     tvTargetLang: activeTvTargetLang,
-    tvScreenMode: activeTvScreenMode
+    tvScreenMode: activeTvScreenMode,
+    tvTextAlign: activeTvTextAlign
   });
 
   if (!currentSessionId) return;
 
-  const payload = {
-    type: 'UPDATE_TV_SETTINGS',
-    sessionId: currentSessionId,
+  const settingsBody = {
     fontSize: activeTvFontSize,
     capacity: activeTvCapacity,
     audioEnabled: activeTvAudioEnabled,
     showQr: activeTvShowQr,
     sourceLanguage: activeSourceLang,
     tvTargetLang: activeTvTargetLang,
-    tvScreenMode: activeTvScreenMode
+    tvScreenMode: activeTvScreenMode,
+    tvTextAlign: activeTvTextAlign
   };
 
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(payload));
+    ws.send(JSON.stringify({
+      type: 'UPDATE_TV_SETTINGS',
+      sessionId: currentSessionId,
+      ...settingsBody
+    }));
   }
 
   try {
     await fetch(`/api/session/${currentSessionId}/tv-settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fontSize: activeTvFontSize,
-        capacity: activeTvCapacity,
-        audioEnabled: activeTvAudioEnabled,
-        showQr: activeTvShowQr,
-        sourceLanguage: activeSourceLang,
-        tvTargetLang: activeTvTargetLang,
-        tvScreenMode: activeTvScreenMode
-      })
+      body: JSON.stringify(settingsBody)
     });
   } catch (e) {}
 }
@@ -1616,6 +1637,13 @@ function initTvScreenControls() {
       updateTvScreenSetting({ tvScreenMode: 'translation-only' });
     });
   }
+
+  document.querySelectorAll('.btn-tv-align').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const align = btn.getAttribute('data-align');
+      if (align) updateTvScreenSetting({ tvTextAlign: align });
+    });
+  });
 }
 
 // ─── TV DISPLAY FONT SIZE & CAPACITY CONTROLS ───

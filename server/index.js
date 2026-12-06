@@ -917,7 +917,7 @@ app.post('/api/session/:id/inject-text', async (req, res) => {
 
 // TV Screen Font Size, Layout & Language Settings
 app.post('/api/session/:id/tv-settings', (req, res) => {
-  const { fontSize, capacity, audioEnabled, showQr, tvTargetLang, tvScreenMode, sourceLanguage } = req.body;
+  const { fontSize, capacity, audioEnabled, showQr, tvTargetLang, tvScreenMode, tvTextAlign, sourceLanguage } = req.body;
   if (sourceLanguage && sonioxService.isConfigured()) {
     sonioxService.setSourceLanguage(req.params.id, sourceLanguage);
   }
@@ -928,6 +928,7 @@ app.post('/api/session/:id/tv-settings', (req, res) => {
     showQr,
     tvTargetLang,
     tvScreenMode,
+    tvTextAlign,
     sourceLanguage
   });
   if (!session) return res.status(404).json({ error: 'Session not found' });
@@ -939,6 +940,7 @@ app.post('/api/session/:id/tv-settings', (req, res) => {
     tvShowQr: session.tvShowQr !== undefined ? session.tvShowQr : true,
     tvTargetLang: session.tvLanguage,
     tvScreenMode: session.tvScreenMode || 'split',
+    tvTextAlign: session.tvTextAlign || 'center',
     sourceLanguage: session.sourceLanguage || 'auto'
   });
 });
@@ -994,6 +996,7 @@ function sendSessionFeed(session, req, res) {
     mosqueName: session.mosqueName,
     tvLanguage: session.tvLanguage || session.primaryLanguage || 'en',
     tvScreenMode: session.tvScreenMode || 'split',
+    tvTextAlign: session.tvTextAlign || 'center',
     sourceLanguage: session.sourceLanguage || 'auto',
     startedAt: session.startedAt,
     latestAyah: session.detectedAyahs && session.detectedAyahs.length > 0
@@ -1204,7 +1207,7 @@ wss.on('connection', (ws, req) => {
       }
 
       if (msg.type === 'UPDATE_TV_SETTINGS') {
-        const { fontSize, capacity, audioEnabled, showQr, sessionId, tvTargetLang, tvScreenMode, sourceLanguage } = msg;
+        const { fontSize, capacity, audioEnabled, showQr, sessionId, tvTargetLang, tvScreenMode, tvTextAlign, sourceLanguage } = msg;
         const targetSessionId = sessionId || userSessionId;
         if (sourceLanguage) {
           if (sonioxService.isConfigured()) {
@@ -1222,6 +1225,7 @@ wss.on('connection', (ws, req) => {
           showQr,
           tvTargetLang,
           tvScreenMode,
+          tvTextAlign,
           sourceLanguage
         });
       }

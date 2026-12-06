@@ -1,0 +1,722 @@
+/**
+ * End-to-End Real-Life & TV Screen Alignment Verification Suite
+ *
+ * Covers:
+ *  1. Client JS syntax & strict ES5 compliance (display.js, admin.js, join.js)
+ *  2. Admin Console -> Server -> TV Display text alignment (left / center / right)
+ *     in BOTH Split Screen and Translation Only modes
+ *  3. display.js DOM execution inside Node VM: auto --tv-layout-scale calculation,
+ *     body class toggling, column & paragraph textAlign updates, RTL direction safety
+ *  4. Real-life interleaved Soniox frames: English Khutbah -> separate-frame
+ *     original(ar) + translation(en) Du'a pairs (verifying lastSpokenLang fix prevents
+ *     premature language-switch flushing), repetitions, Takbir & 99 Names glossary
+ *  5. Live HTTP + WebSocket sync for TV_SETTINGS_UPDATE & /api/session/:id/feed
+ */
+const assert = require('assert');
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const vm = require('vm');
+const { fork, execSync } = require('child_process');
+const WebSocket = require('ws');
+
+const sonioxService = require('../server/services/sonioxService');
+const islamicTerms = require('../server/services/islamicTerms');
+
+const ROOT = path.join(__dirname, '..');
+const TEST_PORT = 3398;
+
+function httpRequest(method, url, bodyObj) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const payload = bodyObj ? JSON.stringify(bodyObj) : null;
+    const req = http.request({
+      hostname: parsed.hostname,
+      port: parsed.port,
+      path: parsed.pathname + parsed.search,
+      method,
+      headers: payload ? {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(payload)
+      } : {}
+    }, (res) => {
+      let data = '';
+      res.on('data', c => { data += c; });
+      res.on('end', () => {
+        try {
+          resolve({ status: res.statusCode, data: JSON.parse(data) });
+        } catch (_) {
+          resolve({ status: res.statusCode, body: data });
+        }
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function createFakeElement(tag, id) {
+  const attrs = {};
+  const el = {
+    tagName: (tag || 'DIV').toUpperCase(),
+    id: id || '',
+    className: '',
+    textContent: '',
+    value: '',
+    innerHTML: '',
+    children: [],
+    style: {},
+    parentElement: null,
+    parentNode: null,
+    firstElementChild: null,
+    appendChild(child) {
+      child.parentElement = this;
+      child.parentNode = this;
+      this.children.push(child);
+      this.firstElementChild = this.children[0] || null;
+      return child;
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx !== -1) {
+        this.children.splice(idx, 1);
+        child.parentElement = null;
+        child.parentNode = null;
+        this.firstElementChild = this.children[0] || null;
+      }
+      return child;
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k] || null; },
+    addEventListener() {},
+    querySelectorAll(selector) {
+      const wantPara = selector.includes('.para-item');
+      const wantCurrent = selector.includes('.current');
+      const wantStreaming = selector.includes('.streaming');
+      return this.children.filter(c => {
+        const cls = ' ' + (c.className || '') + ' ';
+        if (wantPara && !cls.includes(' para-item ')) return false;
+        if (wantCurrent && !cls.includes(' current ')) return false;
+        if (wantStreaming && !cls.includes(' streaming ')) return false;
+        return true;
+      });
+    },
+    querySelector(selector) {
+      if (selector.startsWith('[data-seq="')) {
+        const seq = selector.slice(11, -2);
+        return this.children.find(c => c.getAttribute('data-seq') === seq) || null;
+      }
+      if (selector.includes('.idle-placeholder')) {
+        return this.children.find(c => (' ' + (c.className || '') + ' ').includes(' idle-placeholder ')) || null;
+      }
+      return this.querySelectorAll(selector)[0] || null;
+    }
+  };
+  return el;
+}
+
+function runDisplayJsInVm(displayJsCode) {
+  const cssVars = {};
+  const elsById = {};
+  const mkId = (id, tag) => {
+    const el = createFakeElement(tag, id);
+    elsById[id] = el;
+    return el;
+  };
+  const bodyEl = mkId('', 'body');
+  const docEl = {
+    style: {
+      setProperty(k, v) { cssVars[k] = String(v); },
+      getPropertyValue(k) { return cssVars[k] || ''; }
+    }
+  };
+  const arabicCol = mkId('arabic-col', 'div');
+  const transCol = mkId('trans-col', 'div');
+  const arabicFeed = mkId('arabic-feed', 'div');
+  const transFeed = mkId('trans-feed', 'div');
+  arabicCol.appendChild(arabicFeed);
+  transCol.appendChild(transFeed);
+  mkId('stage-status-text', 'span');
+  mkId('stage-status-banner', 'div');
+  mkId('mosque-name', 'div');
+  mkId('screen-mode-select', 'select');
+  mkId('target-lang-select', 'select');
+  mkId('source-lang-select', 'select');
+
+  const storage = {};
+  const documentMock = {
+    readyState: 'complete',
+    body: bodyEl,
+    documentElement: docEl,
+    getElementById(id) { return elsById[id] || null; },
+    createElement(tag) { return createFakeElement(tag); },
+    addEventListener() {}
+  };
+
+  const windowMock = {
+    innerWidth: 1280,
+    location: { protocol: 'http:', host: 'localhost:3000', search: '?session=vm-test&mode=split&align=center' },
+    localStorage: {
+      getItem(k) { return Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null; },
+      setItem(k, v) { storage[k] = String(v); }
+    },
+    addEventListener() {},
+    __cssVars: cssVars,
+    __els: { bodyEl, arabicCol, transCol, arabicFeed, transFeed }
+  };
+
+  const ctx = {
+    window: windowMock,
+    document: documentMock,
+    navigator: { userAgent: 'MockTV' },
+    localStorage: windowMock.localStorage,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    console: { log() {}, warn() {}, error() {} },
+    XMLHttpRequest: function MockXHR() {
+      this.open = function () {};
+      this.setRequestHeader = function () {};
+      this.send = function () {};
+    },
+    WebSocket: function MockWS() {
+      this.readyState = 1;
+      this.send = function () {};
+      this.close = function () {};
+    }
+  };
+  ctx.self = ctx.window;
+
+  vm.runInNewContext(displayJsCode, ctx, { filename: 'public/display.js' });
+  return { windowMock, ctx };
+}
+
+async function run() {
+  console.log('\n=== Real-Life Scenario & TV Alignment Verification ===');
+
+  // 1. Client JS syntax & ES5 checks
+  execSync(`node "${path.join(ROOT, 'test/es5_syntax_test.js')}"`, { stdio: 'inherit' });
+  execSync(`node --check "${path.join(ROOT, 'public/admin.js')}"`);
+  execSync(`node --check "${path.join(ROOT, 'public/join.js')}"`);
+  console.log('  PASS: display.js (strict ES5), admin.js, and join.js syntax checks passed');
+
+  // 2. Verify Admin HTML/JS & Display HTML alignment controls exist
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'public/admin.html'), 'utf8');
+  const displayHtml = fs.readFileSync(path.join(ROOT, 'public/display.html'), 'utf8');
+  const displayJs = fs.readFileSync(path.join(ROOT, 'public/display.js'), 'utf8');
+
+  assert(adminHtml.includes('id="btn-align-left"'), 'admin.html missing #btn-align-left');
+  assert(adminHtml.includes('id="btn-align-center"'), 'admin.html missing #btn-align-center');
+  assert(adminHtml.includes('id="btn-align-right"'), 'admin.html missing #btn-align-right');
+  assert(adminHtml.includes('id="badge-current-text-align"'), 'admin.html missing #badge-current-text-align');
+  assert(displayHtml.includes('--tv-layout-scale: 1'), 'display.html missing --tv-layout-scale');
+  assert(displayHtml.includes('body:not(.screen-mode-trans-only).tv-align-left #stage'), 'display.html missing split left stage rule');
+  assert(displayHtml.includes('body:not(.screen-mode-trans-only).tv-align-right #stage'), 'display.html missing split right stage rule');
+  assert(displayHtml.includes('body.screen-mode-trans-only.tv-align-left #trans-col'), 'display.html missing trans-only left rule');
+  assert(displayHtml.includes('body.screen-mode-trans-only.tv-align-right #trans-col'), 'display.html missing trans-only right rule');
+  console.log('  PASS: Admin & Display alignment UI/CSS markup present');
+
+  // 3. VM test of display.js alignment & automatic scaling in both screen modes
+  const { windowMock } = runDisplayJsInVm(displayJs);
+  const api = windowMock.__tvDisplayTest;
+  const { bodyEl, arabicCol, transCol, transFeed } = windowMock.__els;
+
+  // Stream a sentence first so we test dynamic re-alignment on existing paragraphs too
+  api.handleIncomingSpeech({
+    seq: 1,
+    arabic: 'اللهم انصر الإسلام وعز المسلمين.',
+    translations: { en: 'O Allah, grant victory to Islam and honour the Muslims.' }
+  }, true);
+  assert(transFeed.children.length >= 1, 'Expected streamed sentence in transFeed');
+
+  // Split Screen + Left (wide 1280px -> scale 0.72)
+  windowMock.innerWidth = 1280;
+  api.applyScreenMode('split');
+  api.applyTextAlign('left');
+  assert(!bodyEl.className.includes('screen-mode-trans-only'), 'Expected split screen mode');
+  assert(bodyEl.className.includes('tv-align-left'), 'Expected tv-align-left class');
+  assert.strictEqual(api.computeAutoLayoutScale(), 0.72);
+  assert.strictEqual(windowMock.__cssVars['--tv-layout-scale'], '0.72');
+  assert.strictEqual(arabicCol.style.textAlign, 'left');
+  assert.strictEqual(transCol.style.textAlign, 'left');
+  assert.strictEqual(transFeed.children[0].style.textAlign, 'left');
+
+  // Split Screen + Right (narrow 760px -> scale 0.9)
+  windowMock.innerWidth = 760;
+  api.applyTextAlign('right');
+  assert(bodyEl.className.includes('tv-align-right'));
+  assert.strictEqual(api.computeAutoLayoutScale(), 0.9);
+  assert.strictEqual(transFeed.children[0].style.textAlign, 'right');
+
+  // Split Screen + Center (wide 1280px -> scale 1)
+  windowMock.innerWidth = 1280;
+  api.applyTextAlign('center');
+  assert(bodyEl.className.includes('tv-align-center'));
+  assert.strictEqual(api.computeAutoLayoutScale(), 1);
+  assert.strictEqual(transFeed.children[0].style.textAlign, 'center');
+
+  // Translation Only + Left / Right / Center
+  api.applyScreenMode('translation-only');
+  assert(bodyEl.className.includes('screen-mode-trans-only'));
+
+  api.applyTextAlign('left');
+  assert.strictEqual(api.computeAutoLayoutScale(), 0.85);
+  assert.strictEqual(windowMock.__cssVars['--tv-layout-scale'], '0.85');
+  assert.strictEqual(transFeed.children[0].style.textAlign, 'left');
+
+  windowMock.innerWidth = 760;
+  api.applyTextAlign('right');
+  assert.strictEqual(api.computeAutoLayoutScale(), 0.95);
+  assert.strictEqual(transFeed.children[0].style.textAlign, 'right');
+
+  windowMock.innerWidth = 1280;
+  api.applyTextAlign('center');
+  assert.strictEqual(api.computeAutoLayoutScale(), 1.08);
+  assert.strictEqual(windowMock.__cssVars['--tv-layout-scale'], '1.08');
+  assert.strictEqual(transFeed.children[0].style.textAlign, 'center');
+  console.log('  PASS: display.js auto-scaling & left/center/right alignment verified in both modes');
+
+  // 4. Real-life Soniox multi-frame simulation (interleaved English sermon -> Arabic original -> EN translation)
+  const interleavedCommits = [];
+  const onCommit = (ev) => {
+    if (ev.sessionId === 'test-reallife-stream') interleavedCommits.push(ev);
+  };
+  sonioxService.on('commit', onCommit);
+
+  const fakeGate = {
+    gateKey: 'test-reallife-stream:en',
+    sessionId: 'test-reallife-stream',
+    lang: 'en',
+    subLanguages: new Set(['en']),
+    stableTr: '',
+    liveTr: '',
+    stableOr: '',
+    liveOr: '',
+    lastSpokenLang: null,
+    emitTimer: null,
+    ws: null
+  };
+
+  // Frame 1: Imam finishes speaking in English
+  sonioxService.handleSonioxMessage(fakeGate, {
+    tokens: [
+      { text: 'Dear brothers and sisters, raise your hands in dua.', language: 'en', translation_status: 'none', is_final: true }
+    ]
+  });
+
+  // Frame 2: Imam starts fast Arabic Du'a; Soniox emits original(ar) FIRST in its own frame
+  sonioxService.handleSonioxMessage(fakeGate, {
+    tokens: [
+      { text: 'اللهم انصر الإسلام وعز المسلمين، اللهم فك أسر بيت المقدس يا رب العالمين، ', language: 'ar', translation_status: 'original', is_final: true }
+    ]
+  });
+
+  // Frame 3: Soniox emits translation(en) tokens in the NEXT frame (must NOT split away from Frame 2!)
+  sonioxService.handleSonioxMessage(fakeGate, {
+    tokens: [
+      { text: 'O Allah, grant victory to Islam and honour the Muslims, O Allah, liberate Bayt al-Maqdis, O Lord of the worlds,', language: 'en', translation_status: 'translation', is_final: true }
+    ]
+  });
+
+  // Frame 4: Repetition + Allahu Akbar + Divine Names + concluding dua with endpoint
+  sonioxService.handleSonioxMessage(fakeGate, {
+    tokens: [
+      { text: 'الله أكبر، يا رحمن يا رحيم، اللهم فك أسر بيت المقدس يا رب العالمين، اللهم بارك لنا في أولادنا.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: ' Allahu Akbar, Ya Rahman Ya Rahim, O Allah, liberate Bayt al-Maqdis, O Lord of the worlds, O Allah, bless our children.', language: 'en', translation_status: 'translation', is_final: true },
+      { text: '<end>', is_final: true }
+    ]
+  });
+
+  sonioxService.removeListener('commit', onCommit);
+  if (fakeGate.emitTimer) {
+    clearTimeout(fakeGate.emitTimer);
+    fakeGate.emitTimer = null;
+  }
+
+  assert(interleavedCommits.length >= 5, `Expected >= 5 commits (English + petition-split Arabic Du'as), got ${interleavedCommits.length}: ${JSON.stringify(interleavedCommits.map(c => c.translated))}`);
+  assert.strictEqual(interleavedCommits[0].translated, 'Dear brothers and sisters, raise your hands in dua.');
+  assert(
+    interleavedCommits[1].arabic.includes('اللهم انصر الإسلام') &&
+    interleavedCommits[1].translated.includes('grant victory to Islam'),
+    `Expected paired Arabic+English for interleaved frame, got ar="${interleavedCommits[1].arabic}" tr="${interleavedCommits[1].translated}"`
+  );
+  assert(
+    interleavedCommits.some(c => c.translated.includes('Allah is the Greatest') && c.translated.includes('Rahman')),
+    'Expected Soniox commit postProcessTranslation to convert Takbir ("Allahu Akbar") and preserve Divine Name ("Rahman")'
+  );
+
+  // Also test Islamic Terms protection + restoration pipeline for Takbir + 99 Names
+  const protectedPayload = islamicTerms.protectIslamicTerms('الله أكبر، يا رحمن يا رحيم، السلام عليكم', 'en');
+  assert(protectedPayload.replacements.length >= 2, 'Expected Takbir & Divine Names protected');
+  const restored = islamicTerms.restoreIslamicTerms(protectedPayload.protectedText, protectedPayload.replacements, 'en');
+  assert(restored.includes('Allah is the Greatest'), `Expected Takbir meaning, got: ${restored}`);
+  assert(restored.includes('Rahman') && restored.includes('Rahim'), `Expected 99 Names preserved, got: ${restored}`);
+  assert(restored.includes('السلام عليكم'), 'Expected everyday greeting never mis-tagged as Divine Name');
+  console.log('  PASS: Interleaved Soniox frames pair original(ar)+translation(en) even across <end> endpoints, and glossary handles Takbir + 99 Names');
+
+  // 4b. Async Arabic-ahead-of-English & short repeated Du'a splitting (must NOT steal remaining Arabic for Card 1!)
+  const asyncCommits = [];
+  const onAsyncCommit = (ev) => {
+    if (ev.sessionId === 'test-async-ar') asyncCommits.push(ev);
+  };
+  sonioxService.on('commit', onAsyncCommit);
+
+  const asyncGate = {
+    gateKey: 'test-async-ar:en',
+    sessionId: 'test-async-ar',
+    lang: 'en',
+    subLanguages: new Set(['en']),
+    stableTr: '',
+    liveTr: '',
+    stableOr: '',
+    liveOr: '',
+    lastSpokenLang: null,
+    emitTimer: null,
+    ws: null
+  };
+
+  // Arabic NMT lag simulation: Soniox finalizes ALL 3 Arabic Du'a clauses FIRST,
+  // then English translation finishes Card 1 while Cards 2-3 arrive in next frame!
+  sonioxService.handleSonioxMessage(asyncGate, {
+    tokens: [
+      { text: 'اللهم بارك لنا في أولادنا، اللهم بارك لنا في أزواجنا، اللهم بارك لنا في أزواجنا.', language: 'ar', translation_status: 'original', is_final: true }
+    ]
+  });
+  sonioxService.handleSonioxMessage(asyncGate, {
+    tokens: [
+      { text: 'O Allah, bless us in our children.', language: 'en', translation_status: 'translation', is_final: true },
+      { text: ' O Allah, bless us in our spouses', language: 'en', translation_status: 'translation', is_final: false }
+    ]
+  });
+  sonioxService.handleSonioxMessage(asyncGate, {
+    tokens: [
+      { text: ' O Allah, bless us in our spouses, O Allah, bless us in our spouses.', language: 'en', translation_status: 'translation', is_final: true },
+      { text: '<end>', is_final: true }
+    ]
+  });
+
+  sonioxService.removeListener('commit', onAsyncCommit);
+  if (asyncGate.emitTimer) {
+    clearTimeout(asyncGate.emitTimer);
+    asyncGate.emitTimer = null;
+  }
+
+  assert.strictEqual(asyncCommits.length, 3, `Expected 3 distinct Du'a cards even under NMT lag, got ${asyncCommits.length}: ${JSON.stringify(asyncCommits)}`);
+  assert(
+    asyncCommits[0].arabic.includes('أولادنا') && !asyncCommits[0].arabic.includes('أزواجنا'),
+    `Card 1 must NOT steal Cards 2-3 Arabic when English lags! Got: "${asyncCommits[0].arabic}"`
+  );
+  assert(
+    asyncCommits[1].arabic.includes('أزواجنا') && asyncCommits[2].arabic.includes('أزواجنا'),
+    `Repeated Du'a Cards 2 and 3 must both retain their Arabic text! Got Card2="${asyncCommits[1].arabic}", Card3="${asyncCommits[2].arabic}"`
+  );
+  console.log('  PASS: NMT-lagged Arabic Du\'as split 1-to-1 with zero stolen Arabic & zero collapsed repetitions');
+
+  // 4c. Real-life VM execution of public/join.js mobile card system with full Khutbah + Jumu'ah Du'a stream
+  const joinJsCode = fs.readFileSync(path.join(ROOT, 'public/join.js'), 'utf8');
+  const joinEls = {};
+  const mkJoinEl = (id, tag) => {
+    const el = createFakeElement(tag, id);
+    if (tag === 'div' && id === 'manuscript-feed') {
+      el.scrollHeight = 500;
+      el.scrollTop = 480;
+      el.clientHeight = 500;
+      el.scrollTo = () => {};
+    }
+    joinEls[id] = el;
+    return el;
+  };
+  const joinIds = [
+    'step1', 'step2', 'step3', 's1-mosque-name', 'btn-join', 'btn-confirm-lang',
+    'btn-back', 'btn-open-lang-modal', 'lang-modal', 'btn-close-modal',
+    'modal-lang-grid', 'current-lang-name', 'manuscript-feed', 'manuscript-history',
+    'live-stream-card', 'manuscript-current', 'live-card-divider', 'live-card-original',
+    'listening-indicator', 'listening-status-label', 'jump-latest',
+    'mobile-session-banner', 'mobile-session-banner-text',
+    'btn-toggle-audio', 'play-pause-icon', 'audio-freq-bars', 'player-title', 'player-subtitle'
+  ];
+  joinIds.forEach(id => mkJoinEl(id, id === 'manuscript-feed' ? 'main' : 'div'));
+  // Patch innerHTML card builder helper for join.js VM DOM mock
+  const buildCardMock = (tag) => {
+    const card = createFakeElement(tag);
+    const origSetInnerHtmlDescriptor = Object.getOwnPropertyDescriptor(card, 'innerHTML');
+    let _html = '';
+    Object.defineProperty(card, 'innerHTML', {
+      get() { return _html; },
+      set(val) {
+        _html = val;
+        card.children = [];
+        if (val && val.includes('trans-card-translation')) {
+          const head = createFakeElement('div'); head.className = 'trans-card-head';
+          const tr = createFakeElement('div'); tr.className = 'trans-card-translation';
+          const dv = createFakeElement('div'); dv.className = 'trans-card-divider';
+          const or = createFakeElement('div'); or.className = 'trans-card-original';
+          card.appendChild(head); card.appendChild(tr); card.appendChild(dv); card.appendChild(or);
+        }
+      }
+    });
+    const origQS = card.querySelector.bind(card);
+    card.querySelector = (sel) => {
+      if (sel.startsWith('.')) {
+        const targetCls = sel.slice(1);
+        return card.children.find(c => (' ' + (c.className || '') + ' ').includes(' ' + targetCls + ' ')) || null;
+      }
+      return origQS(sel);
+    };
+    if (origSetInnerHtmlDescriptor) {}
+    return card;
+  };
+  joinEls.step1.classList = { add() {}, remove() {} };
+  joinEls.step2.classList = { add() {}, remove() {} };
+  joinEls.step3.classList = { add() {}, remove() {} };
+  joinEls['lang-modal'].classList = { add() {}, remove() {} };
+  joinEls['audio-freq-bars'].classList = { add() {}, remove() {} };
+  const badgeEl = createFakeElement('div');
+  const playerBarEl = createFakeElement('footer');
+  const joinStorage = {};
+  const joinWin = {
+    innerWidth: 390,
+    location: { protocol: 'http:', host: 'localhost:3000', search: '?session=friday-live&lang=en' },
+    localStorage: {
+      getItem(k) { return Object.prototype.hasOwnProperty.call(joinStorage, k) ? joinStorage[k] : null; },
+      setItem(k, v) { joinStorage[k] = String(v); }
+    },
+    addEventListener() {}
+  };
+  const joinDoc = {
+    hidden: false,
+    getElementById(id) { return joinEls[id] || null; },
+    createElement(tag) { return buildCardMock(tag); },
+    querySelector(sel) {
+      if (sel === '.comp-live-badge') return badgeEl;
+      if (sel === '.comp-player-bar') return playerBarEl;
+      return null;
+    },
+    querySelectorAll() { return []; },
+    addEventListener() {}
+  };
+  const joinCtx = {
+    window: joinWin,
+    document: joinDoc,
+    navigator: { userAgent: 'iPhone Mobile' },
+    localStorage: joinWin.localStorage,
+    fetch: () => Promise.resolve({ ok: false }),
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    console: { log() {}, warn() {}, error() {} },
+    WebSocket: function MockMobileWS() {
+      this.readyState = 1;
+      this.send = () => {};
+      this.close = () => {};
+    }
+  };
+  joinCtx.WebSocket.OPEN = 1;
+  joinCtx.WebSocket.CONNECTING = 0;
+  joinCtx.WebSocket.CLOSED = 3;
+  joinCtx.WebSocket.CLOSING = 2;
+
+  vm.runInNewContext(joinJsCode, joinCtx, { filename: 'public/join.js' });
+  const mApi = joinWin.__mobileJoinTest;
+  assert(mApi, 'Expected window.__mobileJoinTest exported');
+
+  // 1) English sermon sentence (same original/translation -> divider MUST stay hidden)
+  mApi.handleStreamingTokenMobile({
+    lang: 'en', seq: 1, isFinal: true, isReplacement: true,
+    originalFull: 'Today we ask Allah to soften our hearts before Him.',
+    translatedFull: 'Today we ask Allah to soften our hearts before Him.'
+  });
+
+  // 2) Live streaming partial Arabic Du'a -> should show live card with translation on top + Arabic below
+  mApi.handleStreamingTokenMobile({
+    lang: 'en', seq: 2, isFinal: false, isReplacement: true,
+    originalFull: 'اللهم انصر الإسلام',
+    translatedFull: 'O Allah, grant victory to Islam'
+  });
+  assert.strictEqual(joinEls['live-stream-card'].style.display, 'block');
+  assert.strictEqual(joinEls['live-card-divider'].style.display, 'block');
+  assert.strictEqual(joinEls['live-card-original'].textContent, 'اللهم انصر الإسلام');
+
+  // 3) Finalize multiple real Jumu'ah Du'a petitions including repetitions
+  const duaSamples = [
+    { seq: 2, ar: 'اللهم انصر الإسلام وعز المسلمين،', en: 'O Allah, grant victory to Islam and honour the Muslims.' },
+    { seq: 3, ar: 'اللهم فك أسر بيت المقدس يا رب العالمين،', en: 'O Allah, liberate Bayt al-Maqdis, O Lord of the worlds.' },
+    { seq: 4, ar: 'اللهم فك أسر بيت المقدس يا رب العالمين،', en: 'O Allah, liberate Bayt al-Maqdis, O Lord of the worlds.' },
+    { seq: 5, ar: 'اللهم أطعم جائعهم،', en: 'O Allah, feed their hungry.' },
+    { seq: 6, ar: 'وآمن خائفهم،', en: 'And grant security to their fearful.' },
+    { seq: 7, ar: 'اللهم احفظهم بحفظك يا رب العالمين،', en: 'O Allah, protect them with Your protection, O Lord of the worlds.' },
+    { seq: 8, ar: 'اللهم احفظهم بحفظك يا رب العالمين،', en: 'O Allah, protect them with Your protection, O Lord of the worlds.' },
+    { seq: 9, ar: 'وصلِّ اللهم وسلِّم وبارك على نبيك محمد.', en: 'And send prayers, peace, and blessings upon Your Prophet Muhammad.' }
+  ];
+  for (const d of duaSamples) {
+    mApi.handleStreamingTokenMobile({
+      lang: 'en', seq: d.seq, isFinal: true, isReplacement: true,
+      originalFull: d.ar, translatedFull: d.en
+    });
+  }
+
+  // 4) Start partial for seq 10, then deliver late async update to seq 5 -> must NOT clear seq 10 live card!
+  mApi.handleStreamingTokenMobile({
+    lang: 'en', seq: 10, isFinal: false, isReplacement: true,
+    originalFull: 'ربنا تقبل منا',
+    translatedFull: 'Our Lord, accept from us'
+  });
+  mApi.handleStreamingTokenMobile({
+    lang: 'en', seq: 5, isFinal: true, isReplacement: true,
+    originalFull: 'اللهم أطعم جائعهم،',
+    translatedFull: 'O Allah, feed those among them who are hungry.'
+  });
+  assert.strictEqual(joinEls['live-stream-card'].style.display, 'block', 'Delayed earlier seq finalize must not erase newer seq=10 live card');
+  assert.strictEqual(joinEls['manuscript-current'].textContent, 'Our Lord, accept from us');
+
+  const histCards = joinEls['manuscript-history'].children;
+  assert.strictEqual(histCards.length, 9, `Expected 9 mobile cards (1 English + 8 Du'as incl. repetitions), got ${histCards.length}`);
+  // Card 0 = English Khutbah -> divider hidden
+  assert.strictEqual(histCards[0].querySelector('.trans-card-divider').style.display, 'none');
+  // Cards 1..8 = Arabic Du'as -> translation on top, divider visible, RTL Arabic below
+  assert.strictEqual(histCards[1].querySelector('.trans-card-divider').style.display, 'block');
+  assert(histCards[1].querySelector('.trans-card-original').className.includes('arabic-rtl'));
+  assert.strictEqual(histCards[2].querySelector('.trans-card-translation').textContent, 'O Allah, liberate Bayt al-Maqdis, O Lord of the worlds.');
+  assert.strictEqual(histCards[3].querySelector('.trans-card-translation').textContent, 'O Allah, liberate Bayt al-Maqdis, O Lord of the worlds.');
+  console.log('  PASS: Mobile card system renders Khutbah + Jumu\'ah Du\'a cards line-by-line without losing Arabic or collapsing repetitions');
+
+  // 5. Live HTTP + WebSocket server test for tvTextAlign, tvScreenMode & mobile attendee WS stream
+  const serverProc = fork(path.join(ROOT, 'server/index.js'), [], {
+    env: { ...process.env, PORT: String(TEST_PORT), NODE_ENV: 'test' },
+    stdio: 'pipe'
+  });
+
+  await new Promise(r => setTimeout(r, 2000));
+  let createdSessionId = null;
+  let tvWs = null;
+  let adminWs = null;
+  let attendeeWs = null;
+
+  try {
+    const createRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/create`, {
+      sessionId: 'align-e2e-test',
+      mosqueName: 'Alignment Test Masjid',
+      primaryLanguage: 'en'
+    });
+    assert.strictEqual(createRes.status, 200);
+    createdSessionId = createRes.data.id || createRes.data.sessionId;
+    assert(createdSessionId, 'Expected created session ID');
+    assert.strictEqual(createRes.data.tvScreenMode, 'split');
+    assert.strictEqual(createRes.data.tvTextAlign, 'center');
+
+    const startRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/start`, {});
+    assert.strictEqual(startRes.status, 200);
+
+    const tvMessages = [];
+    tvWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=${encodeURIComponent(createdSessionId)}&role=tv&lang=en`);
+    await new Promise((resolve, reject) => {
+      tvWs.on('open', () => {
+        tvWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: createdSessionId, role: 'tv', language: 'en' }));
+      });
+      tvWs.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString());
+        tvMessages.push(msg);
+        if (msg.type === 'JOINED_SUCCESS') resolve();
+      });
+      tvWs.on('error', reject);
+    });
+
+    const attMessages = [];
+    attendeeWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=${encodeURIComponent(createdSessionId)}&role=attendee&lang=en`);
+    await new Promise((resolve, reject) => {
+      attendeeWs.on('open', () => {
+        attendeeWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: createdSessionId, role: 'attendee', language: 'en', deviceType: 'phone' }));
+      });
+      attendeeWs.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString());
+        attMessages.push(msg);
+        if (msg.type === 'JOINED_SUCCESS') resolve();
+      });
+      attendeeWs.on('error', reject);
+    });
+
+    const joined = tvMessages.find(m => m.type === 'JOINED_SUCCESS');
+    assert.strictEqual(joined.session.tvTextAlign, 'center');
+    assert.strictEqual(joined.session.tvScreenMode, 'split');
+
+    // Inject manual Du'a phrase while active and verify mobile attendee receives LIVE_SUBTITLE with both Arabic + English
+    const injectRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/inject-text`, {
+      text: 'اللهم بارك لنا في أولادنا'
+    });
+    assert.strictEqual(injectRes.status, 200);
+    await new Promise(r => setTimeout(r, 400));
+    const subMsg = attMessages.find(m => m.type === 'LIVE_SUBTITLE');
+    assert(subMsg, 'Mobile attendee WS must receive LIVE_SUBTITLE after live inject-text');
+    assert(subMsg.arabic && subMsg.arabic.includes('اللهم بارك'), 'Mobile LIVE_SUBTITLE must carry original Arabic');
+
+    // Update via HTTP POST /api/session/:id/tv-settings
+    const postRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/tv-settings`, {
+      tvScreenMode: 'split',
+      tvTextAlign: 'left'
+    });
+    assert.strictEqual(postRes.status, 200);
+    assert.strictEqual(postRes.data.tvTextAlign, 'left');
+
+    await new Promise(r => setTimeout(r, 200));
+    let lastSettingsUpdate = [...tvMessages].reverse().find(m => m.type === 'TV_SETTINGS_UPDATE');
+    assert(lastSettingsUpdate, 'TV WS should receive TV_SETTINGS_UPDATE after HTTP post');
+    assert.strictEqual(lastSettingsUpdate.tvTextAlign, 'left');
+    assert.strictEqual(lastSettingsUpdate.tvScreenMode, 'split');
+
+    // Update via Admin WebSocket -> translation-only + right
+    adminWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=${encodeURIComponent(createdSessionId)}&role=admin&lang=en`);
+    await new Promise((resolve, reject) => {
+      adminWs.on('open', () => {
+        adminWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: createdSessionId, role: 'admin', language: 'en' }));
+      });
+      adminWs.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type === 'JOINED_SUCCESS') {
+          adminWs.send(JSON.stringify({
+            type: 'UPDATE_TV_SETTINGS',
+            sessionId: createdSessionId,
+            tvScreenMode: 'translation-only',
+            tvTextAlign: 'right'
+          }));
+          resolve();
+        }
+      });
+      adminWs.on('error', reject);
+    });
+
+    await new Promise(r => setTimeout(r, 250));
+    lastSettingsUpdate = [...tvMessages].reverse().find(m => m.type === 'TV_SETTINGS_UPDATE');
+    assert(lastSettingsUpdate, 'TV WS should receive TV_SETTINGS_UPDATE from Admin WS');
+    assert.strictEqual(lastSettingsUpdate.tvScreenMode, 'translation-only');
+    assert.strictEqual(lastSettingsUpdate.tvTextAlign, 'right');
+
+    // Verify GET /api/session/:id/feed includes updated alignment & screen mode
+    const feedRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/feed`);
+    assert.strictEqual(feedRes.status, 200);
+    assert.strictEqual(feedRes.data.tvScreenMode, 'translation-only');
+    assert.strictEqual(feedRes.data.tvTextAlign, 'right');
+
+    console.log('  PASS: Live HTTP + WebSocket tvTextAlign, tvScreenMode & mobile attendee Du\'a sync verified');
+  } finally {
+    if (tvWs) try { tvWs.close(); } catch (_) {}
+    if (adminWs) try { adminWs.close(); } catch (_) {}
+    if (attendeeWs) try { attendeeWs.close(); } catch (_) {}
+    if (createdSessionId) {
+      try {
+        await httpRequest('DELETE', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}`);
+      } catch (_) {}
+    }
+    serverProc.kill();
+  }
+
+  console.log('=== ALL REAL-LIFE & TV ALIGNMENT TESTS PASSED ===\n');
+  process.exit(0);
+}
+
+run().catch((err) => {
+  console.error('TEST FAILED:', err);
+  process.exit(1);
+});

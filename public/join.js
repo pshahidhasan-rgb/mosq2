@@ -53,6 +53,8 @@ const renderedCards = new Map(); // key -> DOM card element (prevents full DOM r
 let segmentOrder = 0;
 let liveText = '';               // current provisional translation hypothesis (current language)
 let liveOriginalText = '';       // current provisional original speech (e.g. Arabic Du'a)
+let lastLiveSeq = 0;
+let highestCommittedSeq = 0;
 let lastSyncTime = null;
 
 let ws = null;
@@ -652,10 +654,18 @@ function commitSentence(data) {
     order: existing ? existing.order : ++segmentOrder
   };
   segments.set(key, seg);
+  if (data.seq && data.seq > highestCommittedSeq) {
+    highestCommittedSeq = data.seq;
+  }
 
-  liveText = '';
-  liveOriginalText = '';
-  updateLiveStreamView();
+  // Only clear live preview when finalizing the current (or latest) live sequence so delayed async
+  // translations for earlier sequences (e.g. Uzbek/Somali) never erase newer in-flight speech.
+  if (!data.seq || !lastLiveSeq || data.seq >= lastLiveSeq) {
+    liveText = '';
+    liveOriginalText = '';
+    lastLiveSeq = 0;
+    updateLiveStreamView();
+  }
   upsertCard(seg);
 
   if (isAudioEnabled && finalText) {
@@ -683,6 +693,10 @@ function handleStreamingTokenMobile(data) {
     return;
   }
 
+  if (data.seq && data.seq > lastLiveSeq) {
+    lastLiveSeq = data.seq;
+  }
+
   // Accumulate both translated and original Arabic streaming hypotheses
   if (data.isReplacement) {
     liveText = data.translatedFull || data.translatedChunk || '';
@@ -700,6 +714,8 @@ function clearSessionData() {
   renderedCards.clear();
   liveText = '';
   liveOriginalText = '';
+  lastLiveSeq = 0;
+  highestCommittedSeq = 0;
   segmentOrder = 0;
   audioQueue.length = 0;
   spokenKeys.clear();
@@ -883,15 +899,34 @@ function startFeedSync() {
 
       // DO NOT clear if transcripts length === 0! Empty delta is expected during speaking pauses.
       if (data.transcripts && data.transcripts.length > 0) {
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-          data.transcripts.forEach(item => {
-            const rawKey = segKey(item);
-            const key = (rawKey && keyAlias.get(rawKey)) || rawKey;
-            if (!key || !segments.has(key)) {
-              commitSentence(item);
+        const wsDegraded = (!ws || ws.readyState !== WebSocket.OPEN || (Date.now() - lastWsMessageAt > 4500));
+        data.transcripts.forEach((item, idx) => {
+          const rawKey = segKey(item);
+          const key = (rawKey && keyAlias.get(rawKey)) || rawKey;
+          const existing = key ? segments.get(key) : null;
+
+          if (existing) {
+            // Merge any newly backfilled translations/original text cleanly without altering audio state
+            let updated = false;
+            if (item.translations && typeof item.translations === 'object') {
+              if (!existing.translations) existing.translations = {};
+              const incoming = pickText(item, currentLanguage);
+              const current = pickText(existing, currentLanguage);
+              if (incoming && (!current || existing.translations[currentLanguage] !== item.translations[currentLanguage])) {
+                Object.assign(existing.translations, item.translations);
+                updated = true;
+              }
             }
-          });
-        }
+            if (!existing.arabic && item.arabic) {
+              existing.arabic = item.arabic;
+              updated = true;
+            }
+            if (updated) upsertCard(existing);
+          } else if (wsDegraded || (item.seq && item.seq < highestCommittedSeq)) {
+            // Recover missed cards either when WS is degraded OR when an earlier seq was skipped
+            commitSentence(item);
+          }
+        });
       }
     } catch (e) {}
   }, 2500);
@@ -1101,7 +1136,6 @@ async function fetchMosqueDetails() {
   } catch (err) {}
   return null;
 }
-fetchMosqueDetails();
 
 async function initLiveSession() {
   updateLangDisplay();
@@ -1109,8 +1143,8 @@ async function initLiveSession() {
 
   // Restore existing history on join/refresh
   if (sessionData && sessionData.transcripts && sessionData.transcripts.length > 0) {
-    sessionData.transcripts.forEach(item => {
-      const key = segKey(item);
+    sessionData.transcripts.forEach((item, idx) => {
+      const key = segKey(item) || `hist_${idx}_${++segmentOrder}`;
       if (!segments.has(key)) {
         segments.set(key, {
           key,
@@ -1121,6 +1155,9 @@ async function initLiveSession() {
           order: ++segmentOrder
         });
         registerAlias(key, item);
+        if (item.seq && item.seq > highestCommittedSeq) {
+          highestCommittedSeq = item.seq;
+        }
       }
     });
     renderManuscript();

@@ -75,6 +75,7 @@ class SessionManager extends EventEmitter {
       primaryLanguage,
       tvLanguage: primaryLanguage || 'en', // Display TV target language
       tvScreenMode: 'split', // 'split' | 'translation-only'
+      tvTextAlign: 'center', // 'left' | 'center' | 'right'
       sourceLanguage: 'auto', // Spoken input speech language
       tvFontSize: 'medium', // 'small' | 'medium' | 'large' | 'xlarge'
       tvCapacity: 12, // 3X previous capacity (was 4, now 12 lines)
@@ -199,7 +200,7 @@ class SessionManager extends EventEmitter {
     return session;
   }
 
-  updateTvSettings(sessionId, { fontSize, capacity, audioEnabled, showQr, tvTargetLang, tvScreenMode, sourceLanguage } = {}) {
+  updateTvSettings(sessionId, { fontSize, capacity, audioEnabled, showQr, tvTargetLang, tvScreenMode, tvTextAlign, sourceLanguage } = {}) {
     const session = this.getSession(sessionId);
     if (!session) return null;
     if (fontSize !== undefined && fontSize !== null) {
@@ -233,6 +234,9 @@ class SessionManager extends EventEmitter {
     if (tvScreenMode !== undefined && tvScreenMode !== null) {
       session.tvScreenMode = tvScreenMode;
     }
+    if (tvTextAlign === 'left' || tvTextAlign === 'center' || tvTextAlign === 'right') {
+      session.tvTextAlign = tvTextAlign;
+    }
     if (sourceLanguage !== undefined && sourceLanguage !== null) {
       session.sourceLanguage = sourceLanguage;
     }
@@ -244,6 +248,7 @@ class SessionManager extends EventEmitter {
       tvShowQr: session.tvShowQr !== undefined ? session.tvShowQr : true,
       tvTargetLang: session.tvLanguage,
       tvScreenMode: session.tvScreenMode || 'split',
+      tvTextAlign: session.tvTextAlign || 'center',
       sourceLanguage: session.sourceLanguage || 'auto'
     });
     return session;
