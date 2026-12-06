@@ -242,24 +242,29 @@ function upsertCard(seg) {
   const origText = (seg.arabic || '').trim();
   if (!transText && !origText) return;
 
+  const followBefore = isFollowingBottom();
   const existingCard = renderedCards.get(seg.key);
+  let isNewCard = false;
   if (existingCard && existingCard.parentNode === historyEl) {
     populateCardContents(existingCard, transText, origText);
   } else {
+    isNewCard = true;
     const card = buildCardElement(seg);
     renderedCards.set(seg.key, card);
     historyEl.appendChild(card);
   }
-  scrollFeedToBottom();
+  scrollFeedToBottom(false, isNewCard, followBefore);
 }
 
 function renderManuscript() {
   if (!historyEl) return;
+  const followBefore = isFollowingBottom();
   historyEl.innerHTML = '';
   renderedCards.clear();
 
   const sorted = Array.from(segments.values()).sort((a, b) => (a.order || 0) - (b.order || 0));
   if (sorted.length === 0) {
+    updateJumpLatestButton();
     return;
   }
 
@@ -272,11 +277,16 @@ function renderManuscript() {
     historyEl.appendChild(card);
   });
 
-  scrollFeedToBottom();
+  if (followBefore) {
+    scrollFeedToBottom(true);
+  } else {
+    updateJumpLatestButton();
+  }
 }
 
 function updateLiveStreamView() {
   if (!liveStreamCard || !currentEl) return;
+  const followBefore = isFollowingBottom();
   const cleanTrans = (liveText || '').trim();
   const cleanOrig = (liveOriginalText || '').trim();
 
@@ -289,6 +299,7 @@ function updateLiveStreamView() {
       liveCardOriginal.style.display = 'none';
       liveCardOriginal.textContent = '';
     }
+    updateJumpLatestButton();
     return;
   }
 
@@ -315,17 +326,94 @@ function updateLiveStreamView() {
     }
   }
 
-  scrollFeedToBottom();
+  scrollFeedToBottom(false, false, followBefore);
 }
 
-function scrollFeedToBottom(force = false) {
-  if (!feedEl) return;
-  const isNearBottom = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 140;
-  if (force || isNearBottom) {
-    feedEl.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' });
-    if (jumpLatestBtn) jumpLatestBtn.style.display = 'none';
+let userScrolledUp = false;
+let unseenNewCards = 0;
+let lastKnownScrollTop = 0;
+let isProgrammaticScroll = false;
+let programmaticScrollTimer = null;
+let touchStartY = null;
+
+function getDistanceFromBottom() {
+  if (!feedEl) return 0;
+  return Math.max(0, feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight);
+}
+
+function isFollowingBottom() {
+  if (!feedEl) return true;
+  if (userScrolledUp) return false;
+  return getDistanceFromBottom() <= 80;
+}
+
+function updateJumpLatestButton() {
+  if (!jumpLatestBtn || !feedEl) return;
+  if (isProgrammaticScroll) {
+    jumpLatestBtn.style.display = 'none';
+    return;
+  }
+  const canScroll = feedEl.scrollHeight > feedEl.clientHeight + 24;
+  const dist = getDistanceFromBottom();
+  if (canScroll && (userScrolledUp || dist > 64)) {
+    jumpLatestBtn.style.display = 'inline-flex';
+    jumpLatestBtn.textContent = unseenNewCards > 0 ? `↓ Latest (${unseenNewCards})` : '↓ Latest';
   } else {
-    if (jumpLatestBtn) jumpLatestBtn.style.display = 'block';
+    jumpLatestBtn.style.display = 'none';
+    if (dist <= 32 && !isProgrammaticScroll) {
+      userScrolledUp = false;
+      unseenNewCards = 0;
+    }
+  }
+}
+
+function cancelProgrammaticScroll() {
+  if (programmaticScrollTimer) {
+    clearTimeout(programmaticScrollTimer);
+    programmaticScrollTimer = null;
+  }
+  isProgrammaticScroll = false;
+}
+
+function scrollFeedToBottom(force = false, isNewCard = false, followBefore = null) {
+  if (!feedEl) return;
+  const canAutoFollow = followBefore !== null ? (followBefore && !userScrolledUp) : isFollowingBottom();
+  if (!force && !canAutoFollow) {
+    if (isNewCard) {
+      unseenNewCards++;
+    }
+    updateJumpLatestButton();
+    return;
+  }
+
+  userScrolledUp = false;
+  unseenNewCards = 0;
+  cancelProgrammaticScroll();
+  isProgrammaticScroll = true;
+
+  if (force && typeof feedEl.scrollTo === 'function') {
+    feedEl.scrollTo({ top: feedEl.scrollHeight, behavior: 'smooth' });
+    programmaticScrollTimer = setTimeout(() => {
+      isProgrammaticScroll = false;
+      programmaticScrollTimer = null;
+      if (!userScrolledUp && feedEl) {
+        feedEl.scrollTop = feedEl.scrollHeight;
+        lastKnownScrollTop = feedEl.scrollTop;
+      }
+      updateJumpLatestButton();
+    }, 420);
+  } else {
+    feedEl.scrollTop = feedEl.scrollHeight;
+    lastKnownScrollTop = feedEl.scrollTop;
+    programmaticScrollTimer = setTimeout(() => {
+      isProgrammaticScroll = false;
+      programmaticScrollTimer = null;
+      updateJumpLatestButton();
+    }, 80);
+  }
+
+  if (jumpLatestBtn) {
+    jumpLatestBtn.style.display = 'none';
   }
 }
 
@@ -337,11 +425,47 @@ if (jumpLatestBtn) {
 
 if (feedEl) {
   feedEl.addEventListener('scroll', () => {
-    const isNearBottom = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 140;
-    if (jumpLatestBtn) {
-      jumpLatestBtn.style.display = isNearBottom ? 'none' : 'block';
+    const currentTop = feedEl.scrollTop;
+    const dist = getDistanceFromBottom();
+    if (!isProgrammaticScroll) {
+      if (currentTop < lastKnownScrollTop - 2 || dist > 48) {
+        userScrolledUp = true;
+      } else if (dist <= 24) {
+        userScrolledUp = false;
+        unseenNewCards = 0;
+      }
     }
-  });
+    lastKnownScrollTop = currentTop;
+    updateJumpLatestButton();
+  }, { passive: true });
+
+  feedEl.addEventListener('wheel', (e) => {
+    if (e.deltaY < 0) {
+      cancelProgrammaticScroll();
+      userScrolledUp = true;
+      updateJumpLatestButton();
+    }
+  }, { passive: true });
+
+  feedEl.addEventListener('touchstart', (e) => {
+    if (e.touches && e.touches[0]) {
+      touchStartY = e.touches[0].clientY;
+    }
+  }, { passive: true });
+
+  feedEl.addEventListener('touchmove', (e) => {
+    if (touchStartY !== null && e.touches && e.touches[0]) {
+      if (e.touches[0].clientY > touchStartY + 8) {
+        cancelProgrammaticScroll();
+        userScrolledUp = true;
+        updateJumpLatestButton();
+      }
+    }
+  }, { passive: true });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', updateJumpLatestButton);
 }
 
 // ═════════════════════════════════════════════
@@ -721,6 +845,10 @@ function clearSessionData() {
   lastLiveSeq = 0;
   highestCommittedSeq = 0;
   segmentOrder = 0;
+  userScrolledUp = false;
+  unseenNewCards = 0;
+  lastKnownScrollTop = 0;
+  cancelProgrammaticScroll();
   audioQueue.length = 0;
   spokenKeys.clear();
   isPlayingAudio = false;
@@ -1202,6 +1330,13 @@ if (typeof window !== 'undefined') {
     commitSentence,
     renderManuscript,
     updateMobileStatus,
+    scrollFeedToBottom,
+    updateJumpLatestButton,
+    getScrollState: () => ({
+      userScrolledUp,
+      unseenNewCards,
+      distanceFromBottom: getDistanceFromBottom()
+    }),
     segments
   };
 }

@@ -87,8 +87,16 @@ function createFakeElement(tag, id) {
       return child;
     },
     setAttribute(k, v) { attrs[k] = String(v); },
+    _listeners: {},
     getAttribute(k) { return attrs[k] || null; },
-    addEventListener() {},
+    addEventListener(type, fn) {
+      if (!this._listeners[type]) this._listeners[type] = [];
+      this._listeners[type].push(fn);
+    },
+    dispatchEvent(ev) {
+      const list = this._listeners[ev.type] || [];
+      for (const fn of list) fn(ev);
+    },
     querySelectorAll(selector) {
       const wantPara = selector.includes('.para-item');
       const wantCurrent = selector.includes('.current');
@@ -501,14 +509,22 @@ async function run() {
     querySelectorAll() { return []; },
     addEventListener() {}
   };
+  const pendingTimeouts = [];
   const joinCtx = {
     window: joinWin,
     document: joinDoc,
     navigator: { userAgent: 'iPhone Mobile' },
     localStorage: joinWin.localStorage,
     fetch: () => Promise.resolve({ ok: false }),
-    setTimeout: () => 0,
-    clearTimeout: () => {},
+    setTimeout: (fn) => {
+      const id = pendingTimeouts.length + 1;
+      pendingTimeouts.push({ id, fn, cleared: false });
+      return id;
+    },
+    clearTimeout: (id) => {
+      const item = pendingTimeouts.find(t => t.id === id);
+      if (item) item.cleared = true;
+    },
     setInterval: () => 0,
     clearInterval: () => {},
     console: { log() {}, warn() {}, error() {} },
@@ -516,6 +532,26 @@ async function run() {
       this.readyState = 1;
       this.send = () => {};
       this.close = () => {};
+    }
+  };
+  let _feedScrollTop = 800;
+  joinEls['manuscript-feed'].scrollHeight = 1400;
+  joinEls['manuscript-feed'].clientHeight = 600;
+  Object.defineProperty(joinEls['manuscript-feed'], 'scrollTop', {
+    get() { return _feedScrollTop; },
+    set(val) {
+      const maxTop = Math.max(0, joinEls['manuscript-feed'].scrollHeight - joinEls['manuscript-feed'].clientHeight);
+      _feedScrollTop = Math.max(0, Math.min(Number(val) || 0, maxTop));
+    }
+  });
+  joinEls['manuscript-feed'].scrollTo = ({ top }) => {
+    joinEls['manuscript-feed'].scrollTop = top;
+    joinEls['manuscript-feed'].dispatchEvent({ type: 'scroll' });
+  };
+  const flushJoinTimeouts = () => {
+    while (pendingTimeouts.length > 0) {
+      const t = pendingTimeouts.shift();
+      if (!t.cleared && typeof t.fn === 'function') t.fn();
     }
   };
   joinCtx.WebSocket.OPEN = 1;
@@ -663,6 +699,190 @@ async function run() {
   assert.deepStrictEqual(enSeqs, [1, 2, 3], `Expected en seqs [1, 2, 3], got ${JSON.stringify(enSeqs)}`);
   assert.deepStrictEqual(arSeqs, [1, 2], `Expected ar seqs [1, 2] aligned with en, got ${JSON.stringify(arSeqs)}`);
   assert.deepStrictEqual(bnSeqs, [1], `Expected bn seq [1] aligned with en, got ${JSON.stringify(bnSeqs)}`);
+
+  // 4e. Single-gate closeGate + finalize/finished echo & gen1->gen2 handoff deduplication
+  // Reproduces exact live failure ("بسم الله الرحمن الرحيم" without "." on gate-close, then WITH "." on finalize/gen2)
+  const SonioxGateManager = sonioxService.constructor;
+  const dedupMgr = new SonioxGateManager('test-api-key-1234567890');
+  dedupMgr.activeGates.clear();
+  const singleGateFinalized = [];
+  dedupMgr.on('sentence_finalized', (ev) => {
+    if (ev.sessionId === 'single-close-dedup') singleGateFinalized.push(ev);
+  });
+
+  const sentClosePayloads = [];
+  const fakeClosingWs = {
+    readyState: WebSocket.OPEN,
+    bufferedAmount: 0,
+    send(payload) { sentClosePayloads.push(payload); },
+    close() {
+      this.readyState = WebSocket.CLOSED;
+      if (typeof this._onClose === 'function') this._onClose();
+    },
+    terminate() { this.readyState = WebSocket.CLOSED; },
+    once(ev, fn) { if (ev === 'close') this._onClose = fn; }
+  };
+
+  const gateGen1 = {
+    gateKey: 'single-close-dedup:en',
+    sessionId: 'single-close-dedup',
+    lang: 'en',
+    subLanguages: new Set(['en']),
+    generation: ++dedupMgr.gateGenerationCounter,
+    ws: fakeClosingWs,
+    status: 'open',
+    closing: false,
+    stableTr: '',
+    liveTr: '',
+    stableOr: '',
+    liveOr: '',
+    seq: 0,
+    lastSpokenLang: null,
+    emitTimer: null,
+    keepaliveTimer: null,
+    reconnectTimer: null,
+    forceTerminationTimer: null
+  };
+  dedupMgr.activeGates.set(gateGen1.gateKey, gateGen1);
+
+  // Feed non-final live buffers BEFORE inactivity close
+  dedupMgr.handleSonioxMessage(gateGen1, {
+    tokens: [
+      { text: 'بسم الله الرحمن الرحيم', language: 'ar', translation_status: 'original', is_final: false },
+      { text: 'In the name of Allah, the Most Gracious, the Most Merciful.', language: 'en', translation_status: 'translation', is_final: false }
+    ]
+  });
+
+  // Trigger closeGate (commits 'gate-close' unpunctuated live buffer AND sends { type: 'finalize' })
+  const closePromise = dedupMgr.closeGate('single-close-dedup', 'en');
+  assert.strictEqual(singleGateFinalized.length, 1, 'Expected initial gate-close commit');
+  assert.strictEqual(singleGateFinalized[0].seq, 1);
+
+  // Simulate Soniox reply to { type: 'finalize' } BEFORE 300ms close finishes (adds trailing ".")
+  dedupMgr.handleSonioxMessage(gateGen1, {
+    tokens: [
+      { text: 'بسم الله الرحمن الرحيم.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'In the name of Allah, the Most Gracious, the Most Merciful.', language: 'en', translation_status: 'translation', is_final: true }
+    ],
+    finished: true
+  });
+  await closePromise;
+
+  // Simulate immediate reconnect / new gate generation (gen 2) on same language 'en' flushing tail overlap (<4.5s)
+  const gateGen2 = {
+    gateKey: 'single-close-dedup:en',
+    sessionId: 'single-close-dedup',
+    lang: 'en',
+    subLanguages: new Set(['en']),
+    generation: ++dedupMgr.gateGenerationCounter,
+    ws: null,
+    status: 'open',
+    closing: false,
+    stableTr: '',
+    liveTr: '',
+    stableOr: '',
+    liveOr: '',
+    seq: 1,
+    lastSpokenLang: null,
+    emitTimer: null
+  };
+  dedupMgr.handleSonioxMessage(gateGen2, {
+    tokens: [
+      { text: 'بسم الله الرحمن الرحيم.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'In the name of Allah, the Most Gracious, the Most Merciful.', language: 'en', translation_status: 'translation', is_final: true }
+    ]
+  });
+
+  assert(
+    singleGateFinalized.every(f => f.seq === 1),
+    `Expected all close/finalize/gen2 echoes of same utterance to share seq=1, got ${JSON.stringify(singleGateFinalized.map(f => ({ seq: f.seq, reason: f.reason, ar: f.originalText })))}`
+  );
+
+  // Verify gen 2 STILL keeps TWO genuine live repetitions on distinct sequences (seq 2, seq 3)
+  dedupMgr.handleSonioxMessage(gateGen2, {
+    tokens: [
+      { text: 'اللهم فك أسر بيت المقدس.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'O Allah, liberate Bayt al-Maqdis.', language: 'en', translation_status: 'translation', is_final: true }
+    ]
+  });
+  dedupMgr.handleSonioxMessage(gateGen2, {
+    tokens: [
+      { text: 'اللهم فك أسر بيت المقدس.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'O Allah, liberate Bayt al-Maqdis.', language: 'en', translation_status: 'translation', is_final: true }
+    ]
+  });
+  const liveRepSeqs = singleGateFinalized
+    .filter(f => f.originalText && f.originalText.includes('بيت المقدس'))
+    .map(f => f.seq);
+  assert.deepStrictEqual(liveRepSeqs, [2, 3], `Genuine sequential repetitions on active gen 2 must stay seqs [2, 3], got ${JSON.stringify(liveRepSeqs)}`);
+
+  // Feed all close/finalize emissions into display.js VM -> MUST produce 1 TV row updated in-place!
+  const { windowMock: singleTvWin } = runDisplayJsInVm(displayJs);
+  const singleTvApi = singleTvWin.__tvDisplayTest;
+  for (const ev of singleGateFinalized.filter(f => f.seq === 1)) {
+    singleTvApi.handleStreamingToken({
+      lang: 'en',
+      seq: ev.seq,
+      isReplacement: true,
+      isFinal: true,
+      originalFull: ev.originalText,
+      translatedFull: ev.finalText
+    });
+  }
+  assert.strictEqual(singleTvWin.__els.arabicFeed.children.length, 1, 'TV Arabic column must collapse close+finalize seq=1 into 1 row');
+  assert.strictEqual(singleTvWin.__els.transFeed.children.length, 1, 'TV Translation column must collapse close+finalize seq=1 into 1 row');
+  assert(singleTvWin.__els.arabicFeed.children[0].textContent.endsWith('.'), 'TV row must upgrade in-place with finalized period');
+
+  // 4f. Mobile join.html / join.js vertical scroll, pause auto-follow, unread Latest badge & click-to-latest
+  const joinHtmlContent = fs.readFileSync(path.join(ROOT, 'public/join.html'), 'utf8');
+  assert(joinHtmlContent.includes('min-height: 0'), 'join.html #manuscript-feed must include min-height: 0 for flex scrolling');
+  assert(joinHtmlContent.includes('touch-action: pan-y'), 'join.html #manuscript-feed must allow touch-action: pan-y');
+
+  flushJoinTimeouts();
+  const feedEl = joinEls['manuscript-feed'];
+  const jumpBtn = joinEls['jump-latest'];
+  feedEl.scrollHeight = 1800;
+  feedEl.clientHeight = 600;
+  feedEl.scrollTop = 1200; // currently at bottom
+
+  // User scrolls UP (simulate wheel up + scrollTop decrease)
+  feedEl.dispatchEvent({ type: 'wheel', deltaY: -120 });
+  feedEl.scrollTop = 450;
+  feedEl.dispatchEvent({ type: 'scroll' });
+  assert.strictEqual(mApi.getScrollState().userScrolledUp, true, 'Scrolling up must pause mobile auto-follow');
+  assert.strictEqual(jumpBtn.style.display, 'inline-flex', 'Jump to Latest button must appear when scrolled up');
+  assert.strictEqual(jumpBtn.textContent, '↓ Latest');
+
+  // While scrolled up, two new cards + live partial arrive -> must NOT yank scrollTop down AND must increment unread count!
+  mApi.handleStreamingTokenMobile({
+    lang: 'en', seq: 11, isFinal: false, isReplacement: true,
+    originalFull: 'ربنا آتنا في الدنيا حسنة', translatedFull: 'Our Lord, give us good in this world'
+  });
+  assert.strictEqual(feedEl.scrollTop, 450, 'Live partial must not pull user back down while scrolled up');
+
+  feedEl.scrollHeight = 2000;
+  mApi.handleStreamingTokenMobile({
+    lang: 'en', seq: 11, isFinal: true, isReplacement: true,
+    originalFull: 'ربنا آتنا في الدنيا حسنة', translatedFull: 'Our Lord, give us good in this world.'
+  });
+  feedEl.scrollHeight = 2200;
+  mApi.handleStreamingTokenMobile({
+    lang: 'en', seq: 12, isFinal: true, isReplacement: true,
+    originalFull: 'وفي الآخرة حسنة', translatedFull: 'And good in the Hereafter.'
+  });
+  assert.strictEqual(feedEl.scrollTop, 450, 'New committed cards must keep user at scrolled-up reading position');
+  assert.strictEqual(mApi.getScrollState().unseenNewCards, 2, 'Expected 2 unseen cards counted while scrolled up');
+  assert.strictEqual(jumpBtn.textContent, '↓ Latest (2)');
+
+  // Click "↓ Latest (2)" -> jumps smoothly to bottom, resets unread count & hides button
+  jumpBtn.dispatchEvent({ type: 'click' });
+  flushJoinTimeouts();
+  assert.strictEqual(feedEl.scrollTop, 1600, 'Clicking Latest button must scroll back to bottom (scrollHeight - clientHeight)');
+  assert.strictEqual(mApi.getScrollState().distanceFromBottom, 0);
+  assert.strictEqual(mApi.getScrollState().userScrolledUp, false);
+  assert.strictEqual(mApi.getScrollState().unseenNewCards, 0);
+  assert.strictEqual(jumpBtn.style.display, 'none');
+  console.log('  PASS: Single-gate close/finalize dedup & mobile scroll/Latest button verified');
 
   // Verify admin.js suppresses Web Speech during normal pauses & checks isSonioxDegraded
   const adminJsCode = fs.readFileSync(path.join(ROOT, 'public/admin.js'), 'utf8');

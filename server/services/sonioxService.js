@@ -780,8 +780,10 @@ class SonioxGateManager extends EventEmitter {
         this.commit(gate, 'endpoint', /* includeLive */ false);
       }
 
-      // Schedule partial streaming token update (throttled to ~60ms)
-      this.schedulePartial(gate);
+      // Schedule partial streaming token update only while gate is active (never after closeGate starts)
+      if (!gate.closing) {
+        this.schedulePartial(gate);
+      }
     }
 
     if (data.finished) {
@@ -1009,10 +1011,38 @@ class SonioxGateManager extends EventEmitter {
   }
 
   /**
-   * Assign a canonical per-utterance seq across all active Soniox gates of a session so
-   * multiple language streams hearing the exact same audio share one seq instead of multiplying into N cards.
+   * Locate a matching canonical log entry from either a sibling language gate or a
+   * closing/previous-generation gate boundary so close+finalize echoes never mint duplicate seqs.
    */
-  resolveCommitSeq(gate, translated, arabic) {
+  findMatchingCanonicalEntry(log, gate, normOr, normTr, now, isCloseCommit = false) {
+    if (!log || log.length === 0) return null;
+    for (let i = 0; i < log.length; i++) {
+      const entry = log[i];
+      const ageMs = now - entry.ts;
+      if (ageMs > 15000) continue;
+
+      const isSameLang = entry.gatesCommitted.has(gate.lang);
+      const isCloseOrGenBoundary = Boolean(
+        gate.closing || isCloseCommit || entry.viaClose || entry.gen !== gate.generation
+      );
+
+      // Different gate language matches up to 15s; same-language matches only across a close/finalize or gate-generation transition (<= 4.5s)
+      if (isSameLang && (!isCloseOrGenBoundary || ageMs > 4500)) continue;
+
+      const matchOr = normOr && entry.normOr && isSameSpokenUtterance(entry.normOr, normOr);
+      const matchTr = (!normOr || !entry.normOr) && normTr && entry.normTr && isSameSpokenUtterance(entry.normTr, normTr);
+      if (matchOr || matchTr) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Assign a canonical per-utterance seq across all active Soniox gates of a session so
+   * multiple language streams or close/finalize transitions share one seq instead of multiplying into N cards.
+   */
+  resolveCommitSeq(gate, translated, arabic, reason = 'sentence') {
     const sid = gate.sessionId || 'default';
     if (!this.sessionCanonicalLog) this.sessionCanonicalLog = new Map();
     let log = this.sessionCanonicalLog.get(sid);
@@ -1024,19 +1054,19 @@ class SonioxGateManager extends EventEmitter {
     const normOr = normalizeUtteranceText(arabic);
     const normTr = normalizeUtteranceText(translated);
     const now = Date.now();
+    const isCloseCommit = Boolean(
+      gate.closing || reason === 'gate-close' || reason === 'socket-close' || reason === 'stream-finished'
+    );
 
-    // Match earliest recent utterance (in chronological order) committed by a DIFFERENT gate of the same session
-    for (let i = 0; i < log.length; i++) {
-      const entry = log[i];
-      if (now - entry.ts > 15000) continue;
-      if (entry.gatesCommitted.has(gate.lang)) continue;
-      const matchOr = normOr && entry.normOr && isSameSpokenUtterance(entry.normOr, normOr);
-      const matchTr = !normOr && !entry.normOr && normTr && entry.normTr && isSameSpokenUtterance(entry.normTr, normTr);
-      if (matchOr || matchTr) {
-        entry.gatesCommitted.add(gate.lang);
-        entry.ts = now;
-        return entry.seq;
-      }
+    const matched = this.findMatchingCanonicalEntry(log, gate, normOr, normTr, now, isCloseCommit);
+    if (matched) {
+      matched.gatesCommitted.add(gate.lang);
+      matched.ts = now;
+      matched.gen = gate.generation;
+      if (isCloseCommit) matched.viaClose = true;
+      if (normOr && normOr.length >= (matched.normOr ? matched.normOr.length : 0)) matched.normOr = normOr;
+      if (normTr && normTr.length >= (matched.normTr ? matched.normTr.length : 0)) matched.normTr = normTr;
+      return matched.seq;
     }
 
     const seq = this.nextSessionSeq(sid);
@@ -1045,6 +1075,8 @@ class SonioxGateManager extends EventEmitter {
       normOr,
       normTr,
       gatesCommitted: new Set([gate.lang]),
+      gen: gate.generation,
+      viaClose: isCloseCommit,
       ts: now
     });
     if (log.length > 24) log.shift();
@@ -1057,16 +1089,9 @@ class SonioxGateManager extends EventEmitter {
     if (log && log.length > 0) {
       const normOr = normalizeUtteranceText(originalFull);
       const normTr = normalizeUtteranceText(translatedFull);
-      const now = Date.now();
-      for (let i = 0; i < log.length; i++) {
-        const entry = log[i];
-        if (now - entry.ts > 15000) continue;
-        if (entry.gatesCommitted.has(gate.lang)) continue;
-        const matchOr = normOr && entry.normOr && isSameSpokenUtterance(entry.normOr, normOr);
-        const matchTr = !normOr && !entry.normOr && normTr && entry.normTr && isSameSpokenUtterance(entry.normTr, normTr);
-        if (matchOr || matchTr) {
-          return entry.seq;
-        }
+      const matched = this.findMatchingCanonicalEntry(log, gate, normOr, normTr, Date.now(), Boolean(gate.closing));
+      if (matched) {
+        return matched.seq;
       }
     }
     return (this.getSessionSeq(sid) || gate.seq) + 1;
@@ -1077,7 +1102,7 @@ class SonioxGateManager extends EventEmitter {
     arabic = (arabic || '').trim();
     if (!translated && !arabic) return;
 
-    const seq = this.resolveCommitSeq(gate, translated, arabic);
+    const seq = this.resolveCommitSeq(gate, translated, arabic, reason);
     gate.seq = Math.max(gate.seq || 0, seq);
     const ts = new Date().toISOString();
 

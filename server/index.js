@@ -493,7 +493,9 @@ sonioxService.on('sentence_finalized', ({ sessionId, lang, translatedText, final
   if (existing) {
     if (!existing.translations) existing.translations = {};
     if (lang && resolvedTranslation) existing.translations[lang] = resolvedTranslation;
-    if (!existing.arabic && originalText) existing.arabic = originalText;
+    if (originalText && (!existing.arabic || originalText.length > existing.arabic.length)) {
+      existing.arabic = originalText;
+    }
   } else {
     existing = {
       seq: seq || session.transcripts.length + 1,

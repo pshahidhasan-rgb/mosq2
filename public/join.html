@@ -93,7 +93,7 @@
     .btn-submit-lang:disabled { opacity: .4; cursor: not-allowed; }
 
     /* ── STEP 3: LIVE MANUSCRIPT ── */
-    #step3 { background: var(--bg); overflow: hidden; }
+    #step3 { background: var(--bg); overflow: hidden; height: 100%; max-height: 100%; }
     .comp-header {
       display: flex; align-items: center; justify-content: space-between;
       padding: .75rem 1rem; padding-top: calc(.75rem + env(safe-area-inset-top));
@@ -130,12 +130,18 @@
 
     /* Real-Time Card Stream (1 sentence / Du'a per card, Translation + Original Arabic) */
     #manuscript-feed {
-      flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
-      padding: 0.9rem 0.95rem 7.5rem;
-      overscroll-behavior: contain;
+      flex: 1 1 0%;
+      min-height: 0;
+      width: 100%;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      overscroll-behavior-y: contain;
+      padding: 0.9rem 0.95rem calc(7.5rem + env(safe-area-inset-bottom));
     }
-    #manuscript-feed::-webkit-scrollbar { width: 3px; }
-    #manuscript-feed::-webkit-scrollbar-thumb { background: rgba(16,185,129,.2); border-radius: 4px; }
+    #manuscript-feed::-webkit-scrollbar { width: 5px; }
+    #manuscript-feed::-webkit-scrollbar-thumb { background: rgba(16,185,129,.28); border-radius: 4px; }
 
     .trans-card {
       background: rgba(13, 42, 31, 0.88);
@@ -254,11 +260,27 @@
     @keyframes wavePulse { 0%,100% { transform: scaleY(.4); opacity: .5; } 50% { transform: scaleY(1); opacity: 1; } }
 
     #jump-latest {
-      position: fixed; right: 1rem; bottom: 5.6rem; z-index: 90; display: none;
-      background: var(--emerald); color: #071510; border: none; border-radius: 999px;
-      padding: .45rem .85rem; font-weight: 800; font-size: .75rem; box-shadow: 0 6px 16px rgba(0,0,0,.35);
+      position: fixed;
+      right: 1rem;
+      bottom: calc(5.5rem + env(safe-area-inset-bottom));
+      z-index: 120;
+      display: none;
+      align-items: center;
+      gap: 0.35rem;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #04120c;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 999px;
+      padding: 0.6rem 1.05rem;
+      min-height: 40px;
+      font-weight: 800;
+      font-size: 0.84rem;
+      letter-spacing: 0.01em;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 0 2px rgba(16, 185, 129, 0.25);
       cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.15s ease;
     }
+    #jump-latest:active { transform: scale(0.95); }
 
     /* ── AUDIO BAR ── */
     .comp-player-bar {
@@ -377,7 +399,7 @@
       </div>
     </main>
 
-    <button id="jump-latest">↓ Latest</button>
+    <button id="jump-latest" type="button" aria-label="Scroll to latest translation">↓ Latest</button>
 
     <footer class="comp-player-bar">
       <button id="btn-toggle-audio" class="btn-circle-play" aria-label="Toggle audio"><span id="play-pause-icon">▶</span></button>
