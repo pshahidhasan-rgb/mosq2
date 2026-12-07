@@ -783,8 +783,9 @@ class SessionManager extends EventEmitter {
   }
 
   /**
-   * Relays live streaming tokens (sub-200ms word-by-word) to the TV and matching attendees.
-   * Passes originalFull/translatedFull for full-replacement mode (isReplacement:true).
+   * Relays live streaming tokens (word-by-word) to the TV and matching attendees.
+   * Pre-serializes JSON once per (role, language) outside the subscriber loop to eliminate
+   * per-listener stringify overhead, and NEVER drops isFinal tokens for slow clients.
    */
   broadcastStreamingToken(sessionId, {
     lang,
@@ -795,22 +796,27 @@ class SessionManager extends EventEmitter {
     isReplacement = false,
     isFinal = false,
     seq = 0,
-    timestamp = new Date().toISOString()
+    timestamp = new Date().toISOString(),
+    t = Date.now()
   }) {
     const actualId = this.getCanonicalId(sessionId);
     const subs = this.subscribers.get(actualId);
-    if (!subs) return;
+    if (!subs || subs.size === 0) return;
+
+    const PARTIAL_BACKPRESSURE_BYTES = 64 * 1024;
+    let clientPayloadStr = null;
+    let adminPayloadStr = null;
 
     for (const sub of subs) {
       if (sub.ws.readyState !== 1 /* OPEN */) continue;
-      // Skip lagging clients to prevent slow consumers from creating backpressure
-      if (sub.ws.bufferedAmount > 1024 * 1024) continue;
+      // Never drop finalized cards; only drop provisional partials if a client's send buffer is backed up (>64KB)
+      if (!isFinal && sub.ws.bufferedAmount > PARTIAL_BACKPRESSURE_BYTES) continue;
 
-      const clientLang = sub.language || 'en';
-      if (sub.role === 'tv') {
-        const tvLang = sub.language || 'en';
-        if (tvLang === lang) {
-          sub.ws.send(JSON.stringify({
+      if (sub.role === 'tv' || sub.role === 'attendee') {
+        const subLang = sub.language || 'en';
+        if (subLang !== lang) continue;
+        if (clientPayloadStr === null) {
+          clientPayloadStr = JSON.stringify({
             type: 'STREAMING_TOKEN',
             lang,
             translatedChunk:  translatedChunk  || '',
@@ -818,39 +824,30 @@ class SessionManager extends EventEmitter {
             originalFull:     originalFull     || '',
             translatedFull:   translatedFull   || '',
             isReplacement:    Boolean(isReplacement),
-            isFinal,
+            isFinal:          Boolean(isFinal),
             seq,
-            timestamp
-          }));
+            timestamp,
+            t
+          });
         }
-      } else if (sub.role === 'attendee') {
-        if (clientLang === lang) {
-          sub.ws.send(JSON.stringify({
+        try { sub.ws.send(clientPayloadStr); } catch (_) {}
+      } else if (sub.role === 'admin') {
+        if (adminPayloadStr === null) {
+          adminPayloadStr = JSON.stringify({
             type: 'STREAMING_TOKEN',
             lang,
-            translatedChunk: translatedChunk || '',
-            originalChunk:   originalChunk   || '',
-            originalFull:    originalFull    || '',
-            translatedFull:  translatedFull  || '',
-            isReplacement:   Boolean(isReplacement),
-            isFinal,
+            translatedChunk:  translatedChunk  || '',
+            originalChunk:    originalChunk    || '',
+            originalFull:     originalFull     || '',
+            translatedFull:   translatedFull   || '',
+            isReplacement:    Boolean(isReplacement),
+            isFinal:          Boolean(isFinal),
             seq,
-            timestamp
-          }));
+            timestamp,
+            t
+          });
         }
-      } else if (sub.role === 'admin') {
-        sub.ws.send(JSON.stringify({
-          type: 'STREAMING_TOKEN',
-          lang,
-          translatedChunk,
-          originalChunk,
-          originalFull:   originalFull   || '',
-          translatedFull: translatedFull || '',
-          isReplacement:  Boolean(isReplacement),
-          isFinal,
-          seq,
-          timestamp
-        }));
+        try { sub.ws.send(adminPayloadStr); } catch (_) {}
       }
     }
   }
@@ -880,17 +877,21 @@ class SessionManager extends EventEmitter {
     translations,
     ayahData,
     audioByLanguage = {},
+    seq = null,
     timestamp = new Date().toISOString()
   }) {
     const actualId = this.getCanonicalId(sessionId);
     const session = this.getSession(actualId);
+    let storedEntry = null;
     if (session) {
-      session.transcripts.push({
+      storedEntry = {
+        ...(seq ? { seq } : {}),
         arabic: arabicText,
         translations,
         ayah: ayahData || null,
         timestamp
-      });
+      };
+      session.transcripts.push(storedEntry);
       if (ayahData) {
         session.detectedAyahs.push({
           reference: ayahData.reference,
@@ -901,7 +902,7 @@ class SessionManager extends EventEmitter {
     }
 
     const subs = this.subscribers.get(actualId);
-    if (!subs) return;
+    if (!subs) return storedEntry;
 
     for (const sub of subs) {
       if (sub.ws.readyState !== 1) continue;
@@ -928,6 +929,7 @@ class SessionManager extends EventEmitter {
         const tvLang = sub.language || (session ? session.primaryLanguage : 'en');
         sub.ws.send(JSON.stringify({
           type: 'LIVE_SUBTITLE',
+          ...(seq ? { seq } : {}),
           arabic: arabicText,
           translations,
           translated: pickCleanTranslation(tvLang),
@@ -943,6 +945,7 @@ class SessionManager extends EventEmitter {
 
         sub.ws.send(JSON.stringify({
           type: 'LIVE_SUBTITLE',
+          ...(seq ? { seq } : {}),
           arabic: arabicText,
           translations,
           translated: translatedText,
@@ -958,6 +961,7 @@ class SessionManager extends EventEmitter {
         // Admin gets the full packet with ayah detection details
         sub.ws.send(JSON.stringify({
           type: 'ADMIN_TRANSCRIPT',
+          ...(seq ? { seq } : {}),
           arabic: arabicText,
           translations,
           ayah: ayahData || null,
@@ -965,6 +969,7 @@ class SessionManager extends EventEmitter {
         }));
       }
     }
+    return storedEntry;
   }
 }
 

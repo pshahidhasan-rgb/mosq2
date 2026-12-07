@@ -236,6 +236,20 @@ function buildCardElement(seg) {
   return card;
 }
 
+const MAX_DOM_CARDS = 150;
+let liveRenderRafId = null;
+
+function pruneExcessDomCards() {
+  if (!historyEl) return;
+  while (historyEl.children && historyEl.children.length > MAX_DOM_CARDS) {
+    const oldest = historyEl.firstElementChild || historyEl.children[0];
+    if (!oldest) break;
+    const oldKey = typeof oldest.getAttribute === 'function' ? oldest.getAttribute('data-seg-key') : null;
+    if (oldKey) renderedCards.delete(oldKey);
+    historyEl.removeChild(oldest);
+  }
+}
+
 function upsertCard(seg) {
   if (!historyEl || !seg) return;
   const transText = pickText(seg, currentLanguage).trim();
@@ -252,6 +266,7 @@ function upsertCard(seg) {
     const card = buildCardElement(seg);
     renderedCards.set(seg.key, card);
     historyEl.appendChild(card);
+    pruneExcessDomCards();
   }
   scrollFeedToBottom(false, isNewCard, followBefore);
 }
@@ -268,7 +283,8 @@ function renderManuscript() {
     return;
   }
 
-  sorted.forEach((seg) => {
+  const visibleSlice = sorted.length > MAX_DOM_CARDS ? sorted.slice(sorted.length - MAX_DOM_CARDS) : sorted;
+  visibleSlice.forEach((seg) => {
     const transText = pickText(seg, currentLanguage).trim();
     const origText = (seg.arabic || '').trim();
     if (!transText && !origText) return;
@@ -284,9 +300,11 @@ function renderManuscript() {
   }
 }
 
-function updateLiveStreamView() {
+function flushLiveStreamViewNow() {
+  liveRenderRafId = null;
   if (!liveStreamCard || !currentEl) return;
-  const followBefore = isFollowingBottom();
+  // Avoid forced layout reads (scrollHeight) on rapid partials when user is already scrolled up
+  const followBefore = userScrolledUp ? false : isFollowingBottom();
   const cleanTrans = (liveText || '').trim();
   const cleanOrig = (liveOriginalText || '').trim();
 
@@ -299,7 +317,7 @@ function updateLiveStreamView() {
       liveCardOriginal.style.display = 'none';
       liveCardOriginal.textContent = '';
     }
-    updateJumpLatestButton();
+    if (!userScrolledUp) updateJumpLatestButton();
     return;
   }
 
@@ -326,7 +344,22 @@ function updateLiveStreamView() {
     }
   }
 
-  scrollFeedToBottom(false, false, followBefore);
+  if (followBefore) {
+    scrollFeedToBottom(false, false, true);
+  }
+}
+
+function updateLiveStreamView(immediate = false) {
+  if (immediate || typeof requestAnimationFrame !== 'function') {
+    if (liveRenderRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(liveRenderRafId);
+      liveRenderRafId = null;
+    }
+    flushLiveStreamViewNow();
+    return;
+  }
+  if (liveRenderRafId !== null) return;
+  liveRenderRafId = requestAnimationFrame(flushLiveStreamViewNow);
 }
 
 let userScrolledUp = false;
@@ -910,6 +943,31 @@ function updateMobileStatus(status, mosqueName) {
 // ═════════════════════════════════════════════
 let heartbeatInterval = null;
 let lastWsMessageAt = Date.now();
+let serverClockOffsetMs = 0;
+const deliveryLatencySamples = [];
+
+function syncServerClockOffset(serverTimeMs) {
+  if (typeof serverTimeMs === 'number' && isFinite(serverTimeMs) && serverTimeMs > 0) {
+    serverClockOffsetMs = serverTimeMs - Date.now();
+  }
+}
+
+function recordDeliveryLatency(serverTs) {
+  if (typeof serverTs !== 'number' || !isFinite(serverTs) || serverTs <= 0) return;
+  const estServerNow = Date.now() + serverClockOffsetMs;
+  const latency = Math.max(0, estServerNow - serverTs);
+  if (latency < 60000) {
+    deliveryLatencySamples.push(latency);
+    if (deliveryLatencySamples.length > 60) deliveryLatencySamples.shift();
+  }
+}
+
+function getMobileLatencyP95() {
+  if (deliveryLatencySamples.length === 0) return null;
+  const sorted = deliveryLatencySamples.slice().sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+  return Math.round(sorted[idx]);
+}
 
 function startAttendeeHeartbeat() {
   if (heartbeatInterval) clearInterval(heartbeatInterval);
@@ -933,7 +991,8 @@ function startAttendeeHeartbeat() {
         role: 'attendee',
         language: currentLanguage,
         clientId: myClientId,
-        deviceType: myDeviceType
+        deviceType: myDeviceType,
+        latencyP95Ms: getMobileLatencyP95()
       }));
     }
     fetch(`/api/session/${sessionId}/ping`, {
@@ -974,10 +1033,14 @@ function connectWebSocket() {
       lastWsMessageAt = Date.now();
       const data = JSON.parse(event.data);
       if (data.type === 'JOINED_SUCCESS') {
+        if (typeof data.serverTime === 'number') syncServerClockOffset(data.serverTime);
         if (data.sessionId) sessionId = data.sessionId;
         if (data.session && data.session.mosqueName) {
           updateMobileStatus(data.session.status, data.session.mosqueName);
         }
+      }
+      if (data.type === 'PONG' && typeof data.serverTime === 'number') {
+        syncServerClockOffset(data.serverTime);
       }
       if (data.type === 'LANGUAGE_CHANGED') {
         if (data.sessionId) sessionId = data.sessionId;
@@ -999,6 +1062,7 @@ function connectWebSocket() {
         }
       }
       if (data.type === 'STREAMING_TOKEN') {
+        if (typeof data.t === 'number') recordDeliveryLatency(data.t);
         handleStreamingTokenMobile(data);
       }
       if (data.type === 'LIVE_SUBTITLE') {

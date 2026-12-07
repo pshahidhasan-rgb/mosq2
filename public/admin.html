@@ -198,7 +198,19 @@
                 <div style="flex: 1; height: 8px; background: #334155; border-radius: 4px; overflow: hidden;">
                   <div id="mic-level-bar" style="width: 0%; height: 100%; background: #10b981; transition: width 0.1s;"></div>
                 </div>
+                <span id="mic-level-status" style="font-size: 0.72rem; font-weight: 700; color: #94a3b8; min-width: 72px; text-align: right;">Idle</span>
               </div>
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.55rem; flex-wrap: wrap;">
+                <label style="display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.74rem; color: var(--text-secondary); cursor: pointer;" title="Keep OFF for mosque PA systems so browser noise/echo filters do not distort Arabic recitation">
+                  <input type="checkbox" id="chk-mic-dsp" style="accent-color: #10b981;" />
+                  <span>Browser Echo / Noise Filter <span style="opacity: 0.75;">(Off recommended for Mosque PA)</span></span>
+                </label>
+                <span id="mic-capture-mode" style="font-size: 0.7rem; color: #64748b;"></span>
+              </div>
+              <div id="mic-health-warning" style="display: none; margin-top: 0.5rem; padding: 0.45rem 0.65rem; border-radius: 6px; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; font-size: 0.74rem; font-weight: 600;"></div>
+              <p style="margin: 0.45rem 0 0; font-size: 0.7rem; color: #64748b; line-height: 1.35;">
+                Tip: Keep this Admin tab visible in the foreground (ideally on a separate device from the TV display) to prevent browser audio throttling.
+              </p>
             </div>
 
             <!-- Manual Speech / Ayah Injection for instant manual test (Guarded) -->

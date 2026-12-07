@@ -65,11 +65,11 @@ function run() {
   });
   sonioxService.handleSonioxMessage(fakeGate, {
     tokens: [
-      { text: 'الحمد لله.', language: 'ar', translation_status: 'none', is_final: true }
+      { text: 'الحمد لله رب العالمين.', language: 'ar', translation_status: 'none', is_final: true }
     ]
   });
   assert(emittedFinal, 'Same-language passthrough token with sentence punctuation must emit final token_stream');
-  assert.strictEqual(emittedFinal.translatedFull, 'الحمد لله.');
+  assert.strictEqual(emittedFinal.translatedFull, 'الحمد لله رب العالمين.');
   console.log('  PASS: Soniox passthrough handles same-language Arabic output');
 
   console.log('=== ALL CHECKS PASSED ===\n');

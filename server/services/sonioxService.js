@@ -19,6 +19,8 @@
 
 const WebSocket = require('ws');
 const EventEmitter = require('events');
+const fs = require('fs');
+const path = require('path');
 
 const SONIOX_WS_ENDPOINT = 'wss://stt-rt.soniox.com/transcribe-websocket';
 const DEFAULT_MODEL = process.env.SONIOX_MODEL || 'stt-rt-v5';
@@ -43,15 +45,24 @@ try {
   s2t = require('chinese-s2t').s2t;
 } catch (_) {}
 
-const PARTIAL_THROTTLE_MS = 60;
+const PARTIAL_THROTTLE_MS = parseInt(process.env.SONIOX_PARTIAL_THROTTLE_MS || '110', 10);
 const KEEPALIVE_MS = 5000;
 const MAX_QUEUE_BYTES = 16000 * 2 * 15; // 15 seconds of 16kHz 16-bit PCM (480,000 bytes)
-const SENTENCE_END = /[.!?؟。！？۔।]\s*/g; // Sentence punctuation (incl. Arabic ؟, Urdu ۔, Bengali ।, Chinese 。！？)
-const CLAUSE_END = /[,،;؛]\s*/g; // Clause/Du'a comma boundary when reciting continuously
-const MAX_SEGMENT_CHARS = 120; // Compact card-friendly cap for continuous speech without punctuation
+const SENTENCE_END = /[.!?؟。！？۔।]\s*/g; // Strict sentence terminators only (never split on commas)
+const CARD_MIN_WORDS = parseInt(process.env.CARD_MIN_WORDS || '4', 10);
+const CARD_MIN_CHARS = parseInt(process.env.CARD_MIN_CHARS || '18', 10);
+const CARD_IDLE_FLUSH_MS = parseInt(process.env.CARD_IDLE_FLUSH_MS || '2500', 10);
+const CARD_MAX_CHARS = parseInt(process.env.CARD_MAX_CHARS || '450', 10);
+const CARD_COMMIT_ON_ENDPOINT = process.env.CARD_COMMIT_ON_ENDPOINT === 'true';
+const MAX_ENDPOINT_DELAY_MS = Math.max(500, Math.min(3000, parseInt(process.env.SONIOX_MAX_ENDPOINT_DELAY_MS || '3000', 10)));
 const MAX_CONCURRENT_GATES = parseInt(process.env.SONIOX_MAX_CONCURRENT_STREAMS || '5', 10);
-const SILENCE_AUTO_CLOSE_MS = 12000; // 12 seconds of silence -> close gate to stop Soniox billing ($0 idle cost)
+const MAX_OPENS_PER_MIN = parseInt(process.env.SONIOX_MAX_OPENS_PER_MIN || '20', 10);
+const SILENCE_AUTO_CLOSE_MS = parseInt(process.env.SONIOX_SILENCE_AUTO_CLOSE_MS || '35000', 10);
 const SILENCE_RMS_THRESHOLD = parseInt(process.env.SONIOX_SILENCE_RMS_THRESHOLD || '80', 10); // 16-bit PCM RMS threshold for voice activity
+const DEBUG_FRAMES_ENABLED = process.env.SONIOX_DEBUG_FRAMES === '1' || process.env.SONIOX_DEBUG_FRAMES === 'true';
+const DEBUG_MAX_FRAMES = 300;
+const DEBUG_MAX_PCM_BYTES = SAMPLE_RATE * 2 * 60; // Last 60s of 16kHz 16-bit mono PCM
+const DEBUG_OUT_ROOT = path.join(__dirname, '../../data/debug');
 
 /**
  * Calculates Root Mean Square (RMS) sound energy of 16-bit PCM mono audio.
@@ -114,6 +125,13 @@ function normalizeUtteranceText(str) {
     .trim();
 }
 
+function isExactOrSubstringMatch(normA, normB) {
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  const minLen = Math.min(normA.length, normB.length);
+  return minLen >= 8 && (normA.includes(normB) || normB.includes(normA));
+}
+
 function isSameSpokenUtterance(normA, normB) {
   if (!normA || !normB) return false;
   if (normA === normB) return true;
@@ -133,6 +151,57 @@ function isSameSpokenUtterance(normA, normB) {
   return (shared / Math.max(wordsA.length, wordsB.length)) >= 0.75;
 }
 
+function countWords(str) {
+  if (!str || typeof str !== 'string') return 0;
+  return str.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function meetsMinCardSize(str) {
+  const clean = (str || '').trim();
+  if (!clean) return false;
+  // CJK scripts do not delimit words with spaces
+  if (/[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(clean)) {
+    return clean.length >= Math.max(8, Math.ceil(CARD_MIN_CHARS / 2));
+  }
+  return countWords(clean) >= CARD_MIN_WORDS && clean.length >= CARD_MIN_CHARS;
+}
+
+function appendJoinedText(existing, tokenText, forceSpace = false) {
+  if (!tokenText) return existing || '';
+  if (!existing) return tokenText;
+  if (/^\s/.test(tokenText) || /\s$/.test(existing)) {
+    return existing + tokenText;
+  }
+  const punctJoin = /[.!?؟。！？۔।،,;؛]$/.test(existing) && !/\d\.$/.test(existing);
+  const lastIsArabic = /[\u0600-\u06FF]$/.test(existing);
+  const nextIsArabic = /^[\u0600-\u06FF]/.test(tokenText);
+  const lastIsLatin = /[A-Za-z0-9]$/.test(existing);
+  const nextIsLatin = /^[A-Za-z0-9]/.test(tokenText);
+  const scriptBoundary = (lastIsArabic && nextIsLatin) || (lastIsLatin && nextIsArabic);
+  if (forceSpace || punctJoin || scriptBoundary) {
+    return `${existing} ${tokenText}`;
+  }
+  return existing + tokenText;
+}
+
+function createWavHeader(pcmByteLength, sampleRate = SAMPLE_RATE) {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmByteLength, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16); // PCM chunk size
+  header.writeUInt16LE(1, 20);  // PCM format
+  header.writeUInt16LE(1, 22);  // Mono
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28); // Byte rate
+  header.writeUInt16LE(2, 32);  // Block align
+  header.writeUInt16LE(16, 34); // Bits per sample
+  header.write('data', 36);
+  header.writeUInt32LE(pcmByteLength, 40);
+  return header;
+}
+
 class SonioxGateManager extends EventEmitter {
   constructor(apiKey = process.env.SONIOX_API_KEY) {
     super();
@@ -147,8 +216,13 @@ class SonioxGateManager extends EventEmitter {
     this.sessionSourceLanguages = new Map();
     // Key format: "${sessionId}" -> monotonic sequence counter
     this.sessionSequences = new Map();
-    // Key format: "${sessionId}" -> Array<{ seq, normOr, normTr, gatesCommitted: Set, ts }>
+    // Key format: "${sessionId}" -> Array<{ seq, normOr, normTr, gatesCommitted: Set, gen, viaClose, ts }>
     this.sessionCanonicalLog = new Map();
+    // Optional debug ring buffers (only populated when SONIOX_DEBUG_FRAMES=1)
+    this.debugEnabled = DEBUG_FRAMES_ENABLED;
+    this.debugBuffers = new Map();
+    // Per-minute stream-open budget timestamps to prevent Soniox 429 storms
+    this.recentGateOpenTimestamps = [];
     this.isRateLimited = false;
     this.rateLimitedUntil = 0;
     this.gateGenerationCounter = 0;
@@ -309,6 +383,66 @@ class SonioxGateManager extends EventEmitter {
     }
   }
 
+  isDebugFramesEnabled() {
+    return Boolean(this.debugEnabled || process.env.SONIOX_DEBUG_FRAMES === '1' || process.env.SONIOX_DEBUG_FRAMES === 'true');
+  }
+
+  _getDebugBucket(sid) {
+    if (!this.debugBuffers.has(sid)) {
+      this.debugBuffers.set(sid, { frames: [], pcmChunks: [], pcmBytes: 0 });
+    }
+    return this.debugBuffers.get(sid);
+  }
+
+  recordDebugPcm(sid, pcmBuffer) {
+    if (!this.isDebugFramesEnabled() || !sid || !pcmBuffer || !Buffer.isBuffer(pcmBuffer)) return;
+    const bucket = this._getDebugBucket(sid);
+    const copy = Buffer.from(pcmBuffer);
+    bucket.pcmChunks.push(copy);
+    bucket.pcmBytes += copy.length;
+    while (bucket.pcmBytes > DEBUG_MAX_PCM_BYTES && bucket.pcmChunks.length > 0) {
+      const removed = bucket.pcmChunks.shift();
+      bucket.pcmBytes -= removed.length;
+    }
+  }
+
+  recordDebugFrame(sid, gateKey, parsedData) {
+    if (!this.isDebugFramesEnabled() || !sid) return;
+    const bucket = this._getDebugBucket(sid);
+    bucket.frames.push({ ts: Date.now(), gateKey, data: parsedData });
+    while (bucket.frames.length > DEBUG_MAX_FRAMES) {
+      bucket.frames.shift();
+    }
+  }
+
+  dumpDebugSession(sid) {
+    if (!this.isDebugFramesEnabled() || !sid) return null;
+    const bucket = this.debugBuffers.get(sid);
+    if (!bucket || (bucket.frames.length === 0 && bucket.pcmBytes === 0)) {
+      this.debugBuffers.delete(sid);
+      return null;
+    }
+    try {
+      const safeSid = String(sid).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const outDir = path.join(DEBUG_OUT_ROOT, `${safeSid}-${stamp}`);
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, 'frames.json'), JSON.stringify(bucket.frames, null, 2), 'utf8');
+      if (bucket.pcmChunks.length > 0) {
+        const pcmAll = Buffer.concat(bucket.pcmChunks, bucket.pcmBytes);
+        fs.writeFileSync(path.join(outDir, 'audio.pcm'), pcmAll);
+        const wavAll = Buffer.concat([createWavHeader(pcmAll.length, SAMPLE_RATE), pcmAll]);
+        fs.writeFileSync(path.join(outDir, 'audio.wav'), wavAll);
+      }
+      this.debugBuffers.delete(sid);
+      console.log(`[Soniox Debug] Dumped ${bucket.frames.length} frames & ${bucket.pcmBytes} PCM bytes to ${outDir}`);
+      return outDir;
+    } catch (err) {
+      console.warn(`[Soniox Debug] Failed dumping debug capture for "${sid}":`, err.message);
+      return null;
+    }
+  }
+
   /**
    * Build clean, documented Soniox real-time config payload.
    */
@@ -320,13 +454,28 @@ class SonioxGateManager extends EventEmitter {
       audio_format: 'pcm_s16le',
       sample_rate: SAMPLE_RATE,
       num_channels: NUM_CHANNELS,
-      enable_endpoint_detection: true, // Used as commit hint, never as display gate
+      enable_endpoint_detection: true, // Helps Soniox finalize tokens; never forces premature card cuts
+      max_endpoint_delay_ms: MAX_ENDPOINT_DELAY_MS,
       context: {
         general: [
-          { key: 'domain', value: 'Islamic sermon (Khutbah)' },
+          { key: 'domain', value: 'Islamic sermon (Khutbah) and Arabic Du\'a recitation' },
           { key: 'setting', value: 'Friday prayer in a mosque' }
         ],
-        terms: ['خطبة', 'الجمعة', 'التقوى', 'رسول الله'],
+        terms: [
+          'خطبة', 'الجمعة', 'التقوى', 'رسول الله',
+          'أعوذ بالله من الشيطان الرجيم',
+          'بسم الله الرحمن الرحيم',
+          'الحمد لله رب العالمين',
+          'رب اجعلني مقيم الصلاة ومن ذريتي',
+          'ربنا وتقبل دعاء',
+          'ربنا اغفر لي ولوالدي وللمؤمنين يوم يقوم الحساب',
+          'ربنا آتنا في الدنيا حسنة وفي الآخرة حسنة وقنا عذاب النار',
+          'اللهم انصر الإسلام وأعز المسلمين',
+          'اللهم بارك لنا في أولادنا وأزواجنا',
+          'اللهم اغفر لنا وارحمنا',
+          'يا رب العالمين',
+          'وصل اللهم وسلم وبارك على نبينا محمد'
+        ],
         translation_terms: GLOSSARY[lang] || []
       },
       translation: {
@@ -491,6 +640,15 @@ class SonioxGateManager extends EventEmitter {
       return null;
     }
 
+    // Per-minute stream-open budget guard to prevent Soniox 429 rate-limit lockouts
+    const nowTs = Date.now();
+    this.recentGateOpenTimestamps = this.recentGateOpenTimestamps.filter(t => (nowTs - t) < 60000);
+    if (this.recentGateOpenTimestamps.length >= MAX_OPENS_PER_MIN) {
+      console.warn(`[Soniox] Stream-open budget (${MAX_OPENS_PER_MIN}/min) reached — deferring gate "${gateKey}" to avoid 429.`);
+      return null;
+    }
+    this.recentGateOpenTimestamps.push(nowTs);
+
     console.log(`[Soniox Gate] Opening dynamic gate for session "${sid}" target language: "${sonioxLang}" (requested: "${langCode}")...`);
 
     const gate = {
@@ -499,6 +657,7 @@ class SonioxGateManager extends EventEmitter {
       lang: sonioxLang,
       subLanguages: new Set([langCode]),
       generation: ++this.gateGenerationCounter,
+      commitsInGen: 0,
       ws: null,
       status: 'connecting',
       closing: false,
@@ -506,6 +665,8 @@ class SonioxGateManager extends EventEmitter {
       queuedBytes: 0,
       lastAudioAt: Date.now(),
       lastVoiceAt: Date.now(),
+      lastPartialEmitAt: 0,
+      endpointSeenAt: 0,
       // Translation buffers:
       stableTr: '',
       liveTr: '',
@@ -516,6 +677,7 @@ class SonioxGateManager extends EventEmitter {
       currentTranslatedText: '',
       seq: this.getSessionSeq(sid),
       emitTimer: null,
+      idleFlushTimer: null,
       keepaliveTimer: null,
       reconnectTimer: null,
       forceTerminationTimer: null,
@@ -597,6 +759,10 @@ class SonioxGateManager extends EventEmitter {
 
       ws.on('close', (code, reason) => {
         clearInterval(gate.keepaliveTimer);
+        if (gate.idleFlushTimer) {
+          clearTimeout(gate.idleFlushTimer);
+          gate.idleFlushTimer = null;
+        }
         if (gate.forceTerminationTimer) {
           clearTimeout(gate.forceTerminationTimer);
           gate.forceTerminationTimer = null;
@@ -673,8 +839,14 @@ class SonioxGateManager extends EventEmitter {
       return;
     }
 
+    if (this.isDebugFramesEnabled()) {
+      this.recordDebugFrame(gate.sessionId, gate.gateKey, data);
+    }
+
     if (data.error_code || data.error_message || data.error) {
-      console.error(`[Soniox Gate ${gate.gateKey}] API Error:`, data.error_code, data.error_message || data.error);
+      const errMsgRaw = String(data.error_message || data.error || '');
+      const errMsgLower = errMsgRaw.toLowerCase();
+      console.error(`[Soniox Gate ${gate.gateKey}] API Error:`, data.error_code, errMsgRaw);
       if (data.error_code === 401 || data.error_type === 'unauthenticated') {
         console.error('[Soniox] Authentication error (401 Incorrect API Key). Please verify SONIOX_API_KEY in .env.');
         this.isOperational = false;
@@ -687,7 +859,7 @@ class SonioxGateManager extends EventEmitter {
         this.closeAllGates();
         return;
       }
-      if (data.error_code === 429 || (typeof data.error_message === 'string' && data.error_message.includes('limit for real-time transcription has been exceeded'))) {
+      if (data.error_code === 429 || errMsgLower.includes('limit for real-time transcription has been exceeded')) {
         console.warn(`[Soniox Gate ${gate.gateKey}] Soniox 429 limit exceeded (rate or concurrency). Pausing Soniox reconnects for 30s to allow rate limits to reset. Hot fallback to browser mic / Gladia.`);
         this.isRateLimited = true;
         this.rateLimitedUntil = Date.now() + 30000;
@@ -697,23 +869,51 @@ class SonioxGateManager extends EventEmitter {
           clearTimeout(gate.reconnectTimer);
           gate.reconnectTimer = null;
         }
+        if (gate.idleFlushTimer) {
+          clearTimeout(gate.idleFlushTimer);
+          gate.idleFlushTimer = null;
+        }
         try { gate.ws && gate.ws.close(); } catch (_) {}
-        this.activeGates.delete(gate.gateKey);
+        if (this.activeGates.get(gate.gateKey) === gate) {
+          this.activeGates.delete(gate.gateKey);
+        }
         this.emit('degraded', { sessionId: gate.sessionId, reason: '429_rate_limit' });
         return;
       }
-      // If error is 400 or invalid target_language, close permanently without looping reconnects
-      if (data.error_code === 400 || (typeof data.error_message === 'string' && data.error_message.includes('target_language'))) {
+      // Transient 400 "No audio received" / audio timeout: close quietly; gate will reopen when voice resumes
+      if (data.error_code === 400 && (errMsgLower.includes('no audio received') || errMsgLower.includes('audio timeout') || errMsgLower.includes('no audio'))) {
+        console.log(`[Soniox Gate ${gate.gateKey}] Transient idle error (${errMsgRaw}) — closing cleanly until voice resumes ($0 cost).`);
+        gate.closing = true;
+        gate.status = 'closed';
+        if (gate.reconnectTimer) {
+          clearTimeout(gate.reconnectTimer);
+          gate.reconnectTimer = null;
+        }
+        if (gate.idleFlushTimer) {
+          clearTimeout(gate.idleFlushTimer);
+          gate.idleFlushTimer = null;
+        }
+        try { gate.ws && gate.ws.close(); } catch (_) {}
+        if (this.activeGates.get(gate.gateKey) === gate) {
+          this.activeGates.delete(gate.gateKey);
+        }
+        return;
+      }
+      // Genuine unsupported language error: close permanently without looping reconnects
+      if (errMsgLower.includes('target_language') || errMsgLower.includes('unsupported language') || errMsgLower.includes('invalid language')) {
         console.warn(`[Soniox Gate ${gate.gateKey}] Unsupported language target "${gate.lang}". Closing gate permanently without reconnecting.`);
         gate.closing = true;
         gate.status = 'closed';
         if (gate.reconnectTimer) clearTimeout(gate.reconnectTimer);
-        try { gate.ws.close(); } catch (_) {}
-        this.activeGates.delete(gate.gateKey);
+        if (gate.idleFlushTimer) clearTimeout(gate.idleFlushTimer);
+        try { gate.ws && gate.ws.close(); } catch (_) {}
+        if (this.activeGates.get(gate.gateKey) === gate) {
+          this.activeGates.delete(gate.gateKey);
+        }
         return;
       }
-      // Non-fatal API error: close socket to trigger clean reconnect
-      try { gate.ws.close(); } catch (_) {}
+      // Non-fatal API error: close socket to trigger clean backoff reconnect
+      try { gate.ws && gate.ws.close(); } catch (_) {}
       return;
     }
 
@@ -727,10 +927,19 @@ class SonioxGateManager extends EventEmitter {
     let endpoint = false;
 
     if (hasTokens) {
+      this.emit('soniox_tokens', { sessionId: gate.sessionId, lang: gate.lang, ts: Date.now() });
+      if (gate.idleFlushTimer) {
+        clearTimeout(gate.idleFlushTimer);
+        gate.idleFlushTimer = null;
+      }
+
       for (const t of tokens) {
         if (!t.text) continue;
         if (t.text === '<end>' || t.text === '<fin>') {
           endpoint = true;
+          gate.endpointSeenAt = Date.now();
+          gate.needsSpaceTr = true;
+          gate.needsSpaceOr = true;
           continue;
         }
         if (isSpecialToken(t.text)) continue;
@@ -739,27 +948,42 @@ class SonioxGateManager extends EventEmitter {
         const isSameLangPassthrough = t.translation_status === 'none' && t.language && t.language === gate.lang;
         const tokenText = t.text;
         if (t.is_final) {
-          // Track SPOKEN language transitions only (!isTr) so translation tokens never split their own original pair
+          // Language flip: do NOT split mid-sentence. Only flush if buffered text >= 15 chars AND already ends with sentence punctuation.
           if (!isTr && t.language) {
             if (gate.lastSpokenLang && gate.lastSpokenLang !== t.language) {
               const wasArabic = gate.lastSpokenLang === 'ar';
               const isArabicNow = t.language === 'ar';
-              if (wasArabic !== isArabicNow && (gate.stableTr.trim().length >= 15 || gate.stableOr.trim().length >= 15)) {
+              const trTrim = (gate.stableTr || '').trim();
+              const orTrim = (gate.stableOr || '').trim();
+              const endsWithStop = (str) => /[.!?؟。！？۔।]\s*$/.test(str);
+              if (
+                wasArabic !== isArabicNow &&
+                ((trTrim.length >= 15 && endsWithStop(trTrim)) || (orTrim.length >= 15 && endsWithStop(orTrim)))
+              ) {
                 this.commitCompletedSentences(gate);
-                if (gate.stableTr.trim().length >= 15 || gate.stableOr.trim().length >= 15) {
+                const trRem = (gate.stableTr || '').trim();
+                const orRem = (gate.stableOr || '').trim();
+                if ((trRem.length >= 15 && endsWithStop(trRem)) || (orRem.length >= 15 && endsWithStop(orRem))) {
                   this.commit(gate, 'language-switch', false);
                 }
               }
+              gate.needsSpaceTr = true;
+              gate.needsSpaceOr = true;
             }
             gate.lastSpokenLang = t.language;
           }
 
           // FINAL: append permanently once
           if (isTr) {
-            gate.stableTr += tokenText;
+            gate.stableTr = appendJoinedText(gate.stableTr, tokenText, Boolean(gate.needsSpaceTr));
+            gate.needsSpaceTr = false;
           } else {
-            gate.stableOr += tokenText;
-            if (isSameLangPassthrough) gate.stableTr += tokenText;
+            gate.stableOr = appendJoinedText(gate.stableOr, tokenText, Boolean(gate.needsSpaceOr));
+            gate.needsSpaceOr = false;
+            if (isSameLangPassthrough) {
+              gate.stableTr = appendJoinedText(gate.stableTr, tokenText, Boolean(gate.needsSpaceTr));
+              gate.needsSpaceTr = false;
+            }
           }
         } else {
           // NON-FINAL: provisional tail, replaced every message
@@ -776,8 +1000,13 @@ class SonioxGateManager extends EventEmitter {
       gate.liveOr = liveOr;
 
       this.commitCompletedSentences(gate);
-      if (endpoint) {
+      if (endpoint && CARD_COMMIT_ON_ENDPOINT) {
         this.commit(gate, 'endpoint', /* includeLive */ false);
+      }
+
+      // Schedule idle flush if finalized text remains buffered (covers imam finishing without a full stop)
+      if (!gate.closing && ((gate.stableTr && gate.stableTr.trim()) || (gate.stableOr && gate.stableOr.trim()))) {
+        this.scheduleIdleFlush(gate);
       }
 
       // Schedule partial streaming token update only while gate is active (never after closeGate starts)
@@ -792,73 +1021,67 @@ class SonioxGateManager extends EventEmitter {
     }
   }
 
+  scheduleIdleFlush(gate) {
+    if (gate.idleFlushTimer) {
+      clearTimeout(gate.idleFlushTimer);
+      gate.idleFlushTimer = null;
+    }
+    if (CARD_IDLE_FLUSH_MS <= 0 || gate.closing) return;
+    gate.idleFlushTimer = setTimeout(() => {
+      gate.idleFlushTimer = null;
+      if (gate.closing) return;
+      if ((gate.stableTr && gate.stableTr.trim()) || (gate.stableOr && gate.stableOr.trim())) {
+        this.commit(gate, 'idle-flush', false);
+      }
+    }, CARD_IDLE_FLUSH_MS);
+    if (typeof gate.idleFlushTimer.unref === 'function') {
+      gate.idleFlushTimer.unref();
+    }
+  }
+
   handleSonioxMessage(gate, data) {
     this.onSonioxMessage(gate, Buffer.from(JSON.stringify(data)));
   }
 
   /**
-   * Find the next clean card/sentence boundary inside finalized translation buffer `s`.
-   * Splits fast continuous Arabic Du'as petition-by-petition so congregants know what they say Amin to.
+   * Collect strict sentence-terminator cut offsets ([.!?؟。！？۔।]) — never commas or clauses.
+   */
+  collectSentenceEndOffsets(text) {
+    if (!text || text.length === 0) return [];
+    const cuts = [];
+    const re = new RegExp(SENTENCE_END.source, 'g');
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (text.slice(0, m.index).trim().length > 0) {
+        cuts.push(m.index + m[0].length);
+      }
+    }
+    return cuts;
+  }
+
+  /**
+   * Find the next clean card boundary inside finalized translation buffer `s`.
+   * Strict rule: ONLY full-stop sentence terminators meeting minimum card size (>= CARD_MIN_WORDS and >= CARD_MIN_CHARS)
+   * create a new card; commas, pauses, and tiny 1-3 word fragments merge forward.
+   * Runaway unpunctuated speech is bounded only by CARD_MAX_CHARS (450).
    */
   findNextCommitCut(s) {
     if (!s || s.length === 0) return null;
 
-    let firstHard = null;
+    const re = new RegExp(SENTENCE_END.source, 'g');
     let m;
-    SENTENCE_END.lastIndex = 0;
-    while ((m = SENTENCE_END.exec(s)) !== null) {
+    while ((m = re.exec(s)) !== null) {
       const cut = m.index + m[0].length;
-      if (s.slice(0, m.index).trim().length >= 3) {
-        firstHard = { cut, reason: 'sentence-punctuation' };
-        break;
+      const candidate = s.slice(0, cut).trim();
+      if (meetsMinCardSize(candidate)) {
+        return { cut, reason: 'sentence-punctuation' };
       }
     }
 
-    const searchLimit = firstHard ? firstHard.cut : s.length;
-    const head = s.slice(0, searchLimit);
-    let bestEarly = null;
-
-    // New Du'a petition starter ("O Allah", "Our Lord", "اللهم", "ربنا") after at least one complete phrase
-    const invocationRe = /[\s,،;؛]+((?:O\s+(?:Allah|our\s+Lord)|Our\s+Lord|Ya\s+(?:Allah|Rabb)|اللهم|ربنا)\b)/gi;
-    invocationRe.lastIndex = 0;
-    while ((m = invocationRe.exec(head)) !== null) {
-      const startOfNext = m.index + m[0].length - m[1].length;
-      const headPrefix = head.slice(0, startOfNext).trim();
-      const hasPunctBeforeNext = /[,،;؛.!?؟]\s*$/.test(head.slice(m.index, startOfNext));
-      const isBareVocativeOnly = /^(?:O\s+(?:Allah|our\s+Lord)|Our\s+Lord|Ya\s+(?:Allah|Rabb)|اللهم|ربنا)[,،;؛\s]*$/i.test(headPrefix);
-      const minLen = hasPunctBeforeNext ? 12 : 22;
-      if (!isBareVocativeOnly && headPrefix.length >= minLen) {
-        bestEarly = { cut: startOfNext, reason: 'dua-petition' };
-        break;
-      }
-    }
-
-    // Clause comma split ONLY for long continuous sentences/Du'as (>75 chars without a sentence end)
-    // so short cohesive sermon sentences ("Dear brothers and sisters, raise your hands.") stay in one card.
-    const needsClauseBreak = !firstHard || firstHard.cut > 75;
-    if (needsClauseBreak && head.length >= 52) {
-      CLAUSE_END.lastIndex = 0;
-      while ((m = CLAUSE_END.exec(head)) !== null) {
-        const cut = m.index + m[0].length;
-        const prefix = head.slice(0, m.index).trim();
-        const suffix = s.slice(cut).trim();
-        const isTrailingRabbVocative = /^(?:O\s+Lord\s+of\s+the\s+worlds|Ya\s+Rabb|يا\s+رب)/i.test(suffix);
-        if (prefix.length >= 24 && suffix.length >= 16 && !isTrailingRabbVocative) {
-          if (!bestEarly || cut < bestEarly.cut) {
-            bestEarly = { cut, reason: 'clause-comma' };
-          }
-          break;
-        }
-      }
-    }
-
-    if (bestEarly) return bestEarly;
-    if (firstHard) return firstHard;
-
-    // Hard length cap on continuous unpunctuated speech
-    if (s.length > MAX_SEGMENT_CHARS) {
-      const sp = s.lastIndexOf(' ', MAX_SEGMENT_CHARS);
-      const cut = sp > 30 ? sp + 1 : MAX_SEGMENT_CHARS;
+    // Safety cap only for runaway speech with no full stop at all (never for commas)
+    if (s.length > CARD_MAX_CHARS) {
+      const sp = s.lastIndexOf(' ', CARD_MAX_CHARS);
+      const cut = sp > 80 ? sp + 1 : CARD_MAX_CHARS;
       return { cut, reason: 'length-cap' };
     }
 
@@ -866,7 +1089,9 @@ class SonioxGateManager extends EventEmitter {
   }
 
   /**
-   * Commit full sentences & individual Du'a petitions as soon as finalized, without merging multiple into one block.
+   * Commit full sentences when finalized. Pairs Arabic strictly by sentence-terminator count
+   * (never slicing by character ratio or commas); if counts diverge while more text is pending,
+   * holds both buffers to commit cleanly together on the next synced sentence end or idle flush.
    */
   commitCompletedSentences(gate) {
     let iterations = 0;
@@ -879,8 +1104,12 @@ class SonioxGateManager extends EventEmitter {
       const { cut, reason } = boundary;
       const segmentToCommit = s.slice(0, cut);
       const remainingTr = s.slice(cut);
-      const cutRatio = cut / s.length;
-      const arabicToCommit = this.takeArabicPrefix(gate, remainingTr.trim().length > 0 ? cutRatio : 1, segmentToCommit, remainingTr);
+      const paired = this.takeArabicPrefix(gate, segmentToCommit, remainingTr, reason);
+      if (paired && paired.hold) {
+        // Sentence terminator counts between Arabic and English temporarily diverge; hold for synced commit / idle flush
+        break;
+      }
+      const arabicToCommit = paired ? paired.text : '';
 
       gate.stableTr = remainingTr.trimStart();
       this.emitCommit(gate, segmentToCommit, arabicToCommit, reason);
@@ -888,115 +1117,86 @@ class SonioxGateManager extends EventEmitter {
   }
 
   /**
-   * Collect clean petition/sentence boundary offsets in original Arabic/source text.
+   * Pair original Arabic/source text strictly by sentence terminator count (no ratio slicing, no comma cuts).
+   * Returns { text, hold: boolean }.
    */
-  collectSourceBoundaries(ar) {
-    if (!ar || ar.length < 10) return [];
-    const cuts = [];
-    const boundaryRe = /[.!?؟؛。۔،,;]\s*/g;
-    let m;
-    while ((m = boundaryRe.exec(ar)) !== null) {
-      const idx = m.index + m[0].length;
-      const before = ar.slice(0, m.index).trim();
-      const after = ar.slice(idx).trim();
-      if (before.length >= 10 && after.length >= 10) {
-        cuts.push(idx);
-      }
-    }
-    const duaRe = /\s+(?=(?:اللهم|ربنا|يا\s+رب)\b)/g;
-    while ((m = duaRe.exec(ar)) !== null) {
-      const idx = m.index + 1;
-      const before = ar.slice(0, m.index).trim();
-      const after = ar.slice(idx).trim();
-      if (before.length >= 10 && after.length >= 10 && !cuts.some(c => Math.abs(c - idx) <= 4)) {
-        cuts.push(idx);
-      }
-    }
-    cuts.sort((a, b) => a - b);
-    return cuts;
-  }
-
-  takeArabicPrefix(gate, cutRatio = 1, segmentTr = '', remainingTr = '') {
+  takeArabicPrefix(gate, segmentTr = '', remainingTr = '', reason = 'sentence-punctuation') {
     const ar = gate.stableOr || '';
-    if (!ar) return '';
+    if (!ar.trim()) {
+      gate.stableOr = '';
+      return { text: '', hold: false };
+    }
 
-    const hasArabicChars = /[\u0600-\u06FF]/.test(ar);
-    const arBoundaries = this.collectSourceBoundaries(ar);
-    const totalTrLen = (segmentTr ? segmentTr.length : 0) + (remainingTr ? remainingTr.length : 0);
+    // Same-language passthrough (e.g. English->English or Arabic->Arabic): buffers are identical
+    if (ar === gate.stableTr) {
+      const prefix = segmentTr.trim();
+      gate.stableOr = remainingTr.trimStart();
+      return { text: prefix, hold: false };
+    }
 
-    // Detect if Soniox finalized multiple Arabic Du'a clauses BEFORE their English NMT translations arrived:
-    // If remainingTr is empty but gate.stableOr still holds extra sentences beyond segmentTr, avoid stealing them!
-    let targetIdx = null;
-    if (cutRatio >= 0.92) {
-      const liveAhead = Boolean(gate.liveTr && gate.liveTr.trim().length > 0);
-      const trimSegLen = (segmentTr || '').trim().length;
-      const significantlyLongerAr = trimSegLen > 0 && ar.length > Math.max(42, trimSegLen * 1.15);
-      if (arBoundaries.length > 0 && (liveAhead || significantlyLongerAr)) {
-        const expectedScale = hasArabicChars ? 0.72 : 1.0;
-        targetIdx = Math.max(10, Math.min(ar.length - 10, Math.round(trimSegLen * expectedScale)));
-      } else {
+    const hasRemainingTr = remainingTr.trim().length > 0;
+    const hasLiveTr = Boolean(gate.liveTr && gate.liveTr.trim().length > 0);
+    const hasLiveOr = Boolean(gate.liveOr && gate.liveOr.trim().length > 0);
+    const segTrEnds = this.collectSentenceEndOffsets(segmentTr).length;
+    const totalTrEnds = this.collectSentenceEndOffsets(segmentTr + remainingTr).length;
+    const arEndOffsets = this.collectSentenceEndOffsets(ar);
+
+    // Runaway length-cap fallback: only slice at Arabic sentence end or whitespace near CARD_MAX_CHARS
+    if (reason === 'length-cap') {
+      if (!hasRemainingTr && !hasLiveTr) {
         gate.stableOr = '';
-        return ar;
+        return { text: ar.trim(), hold: false };
       }
-    } else if (segmentTr && hasArabicChars && totalTrLen > 0) {
-      // Count how many distinct translated clauses exist in totalTr vs Arabic boundaries in gate.stableOr
-      const trBoundaries = this.collectSourceBoundaries(segmentTr + remainingTr);
-      if (arBoundaries.length > trBoundaries.length + 1) {
-        targetIdx = Math.max(10, Math.min(ar.length - 10, Math.round(segmentTr.trim().length * 0.72)));
+      const boundedEnd = arEndOffsets.find(idx => idx >= 12 && idx <= CARD_MAX_CHARS);
+      if (boundedEnd) {
+        const prefix = ar.slice(0, boundedEnd).trim();
+        gate.stableOr = ar.slice(boundedEnd).trimStart();
+        return { text: prefix, hold: false };
       }
+      if (ar.length > CARD_MAX_CHARS) {
+        const sp = ar.lastIndexOf(' ', CARD_MAX_CHARS);
+        const arCut = sp > 40 ? sp + 1 : CARD_MAX_CHARS;
+        const prefix = ar.slice(0, arCut).trim();
+        gate.stableOr = ar.slice(arCut).trimStart();
+        return { text: prefix, hold: false };
+      }
+      return { text: '', hold: true };
     }
 
-    // Proportional boundary alignment when synchronized clauses exist
-    if (targetIdx === null) {
-      targetIdx = Math.max(4, Math.min(ar.length - 1, Math.round(ar.length * cutRatio)));
-    }
-    const minSearch = Math.max(4, Math.round(targetIdx * 0.45));
-    const maxSearch = Math.min(ar.length, Math.round(targetIdx * 1.55));
-    const windowSlice = ar.slice(minSearch, maxSearch);
-
-    let arCut = -1;
-    const punctRe = /[.!?؟،,;؛]\s*/g;
-    let bestDist = Infinity;
-    let pm;
-    while ((pm = punctRe.exec(windowSlice)) !== null) {
-      const candidate = minSearch + pm.index + pm[0].length;
-      const dist = Math.abs(candidate - targetIdx);
-      if (dist < bestDist) {
-        bestDist = dist;
-        arCut = candidate;
+    // All translation is finalized and nothing else is streaming -> pair with full stableOr unless Arabic clearly has extra trailing sentences
+    if (!hasRemainingTr && !hasLiveTr) {
+      if (hasLiveOr && segTrEnds > 0 && arEndOffsets.length > segTrEnds) {
+        const arCut = arEndOffsets[segTrEnds - 1];
+        const prefix = ar.slice(0, arCut).trim();
+        gate.stableOr = ar.slice(arCut).trimStart();
+        return { text: prefix, hold: false };
       }
+      gate.stableOr = '';
+      return { text: ar.trim(), hold: false };
     }
 
-    if (arCut === -1) {
-      const duaStartRe = /\s+(?=(?:اللهم|ربنا|يا\s+رب)\b)/g;
-      let dm;
-      while ((dm = duaStartRe.exec(windowSlice)) !== null) {
-        const candidate = minSearch + dm.index + 1;
-        const dist = Math.abs(candidate - targetIdx);
-        if (dist < bestDist) {
-          bestDist = dist;
-          arCut = candidate;
-        }
+    // Multiple sentences finalized or live translation in progress: strictly match sentence terminator counts
+    if (segTrEnds > 0 && arEndOffsets.length >= segTrEnds) {
+      if (!hasRemainingTr || arEndOffsets.length === totalTrEnds) {
+        const arCut = arEndOffsets[segTrEnds - 1];
+        const prefix = ar.slice(0, arCut).trim();
+        gate.stableOr = ar.slice(arCut).trimStart();
+        return { text: prefix, hold: false };
       }
     }
 
-    if (arCut === -1) {
-      const spBefore = ar.lastIndexOf(' ', targetIdx);
-      const spAfter = ar.indexOf(' ', targetIdx);
-      if (spBefore >= minSearch && spBefore <= maxSearch) arCut = spBefore + 1;
-      else if (spAfter >= minSearch && spAfter <= maxSearch) arCut = spAfter + 1;
-      else arCut = targetIdx;
-    }
-
-    const prefix = ar.slice(0, arCut).trim();
-    gate.stableOr = ar.slice(arCut).trimStart();
-    return prefix;
+    // Terminator counts differ while more speech is active -> hold both so idle flush or next terminator commits them cleanly together
+    return { text: '', hold: true };
   }
 
   commit(gate, reason = 'endpoint', includeLive = false) {
+    if (gate.idleFlushTimer) {
+      clearTimeout(gate.idleFlushTimer);
+      gate.idleFlushTimer = null;
+    }
     if (includeLive) {
-      if (gate.liveTr) gate.stableTr = (gate.stableTr || '') + gate.liveTr;
-      if (gate.liveOr) gate.stableOr = (gate.stableOr || '') + gate.liveOr;
+      if (gate.liveTr) gate.stableTr = appendJoinedText(gate.stableTr, gate.liveTr);
+      if (gate.liveOr) gate.stableOr = appendJoinedText(gate.stableOr, gate.liveOr);
       gate.liveTr = '';
       gate.liveOr = '';
     }
@@ -1012,7 +1212,7 @@ class SonioxGateManager extends EventEmitter {
 
   /**
    * Locate a matching canonical log entry from either a sibling language gate or a
-   * closing/previous-generation gate boundary so close+finalize echoes never mint duplicate seqs.
+   * strict close/finalize or first-commit-of-new-generation boundary.
    */
   findMatchingCanonicalEntry(log, gate, normOr, normTr, now, isCloseCommit = false) {
     if (!log || log.length === 0) return null;
@@ -1022,12 +1222,20 @@ class SonioxGateManager extends EventEmitter {
       if (ageMs > 15000) continue;
 
       const isSameLang = entry.gatesCommitted.has(gate.lang);
-      const isCloseOrGenBoundary = Boolean(
-        gate.closing || isCloseCommit || entry.viaClose || entry.gen !== gate.generation
-      );
+      if (isSameLang) {
+        // Strict same-language dedup: ONLY close/finalize echo OR very first commit of a new gate generation,
+        // within 1500ms, and ONLY exact or substring match (never fuzzy word-overlap!)
+        const isCloseEcho = Boolean(gate.closing || isCloseCommit);
+        const isFirstOfNewGen = Boolean((gate.commitsInGen || 0) === 0 && entry.gen !== gate.generation);
+        if ((!isCloseEcho && !isFirstOfNewGen) || ageMs > 1500) continue;
 
-      // Different gate language matches up to 15s; same-language matches only across a close/finalize or gate-generation transition (<= 4.5s)
-      if (isSameLang && (!isCloseOrGenBoundary || ageMs > 4500)) continue;
+        const strictOr = normOr && entry.normOr && isExactOrSubstringMatch(entry.normOr, normOr);
+        const strictTr = (!normOr || !entry.normOr) && normTr && entry.normTr && isExactOrSubstringMatch(entry.normTr, normTr);
+        if (strictOr || strictTr) {
+          return entry;
+        }
+        continue;
+      }
 
       const matchOr = normOr && entry.normOr && isSameSpokenUtterance(entry.normOr, normOr);
       const matchTr = (!normOr || !entry.normOr) && normTr && entry.normTr && isSameSpokenUtterance(entry.normTr, normTr);
@@ -1103,6 +1311,7 @@ class SonioxGateManager extends EventEmitter {
     if (!translated && !arabic) return;
 
     const seq = this.resolveCommitSeq(gate, translated, arabic, reason);
+    gate.commitsInGen = (gate.commitsInGen || 0) + 1;
     gate.seq = Math.max(gate.seq || 0, seq);
     const ts = new Date().toISOString();
 
@@ -1158,8 +1367,13 @@ class SonioxGateManager extends EventEmitter {
   schedulePartial(gate) {
     if (gate.emitTimer) return;
 
+    const now = Date.now();
+    const elapsed = now - (gate.lastPartialEmitAt || 0);
+    const delayMs = elapsed >= PARTIAL_THROTTLE_MS ? 10 : Math.max(10, PARTIAL_THROTTLE_MS - elapsed);
+
     gate.emitTimer = setTimeout(() => {
       gate.emitTimer = null;
+      gate.lastPartialEmitAt = Date.now();
 
       const originalFull = (gate.stableOr + gate.liveOr).trimStart();
       const translatedFull = (gate.stableTr + gate.liveTr).trimStart();
@@ -1230,7 +1444,10 @@ class SonioxGateManager extends EventEmitter {
           });
         }
       }
-    }, PARTIAL_THROTTLE_MS);
+    }, delayMs);
+    if (typeof gate.emitTimer.unref === 'function') {
+      gate.emitTimer.unref();
+    }
   }
 
   touchSessionAudio(sid) {
@@ -1238,12 +1455,15 @@ class SonioxGateManager extends EventEmitter {
     if (this.sessionInactivityTimers.has(sid)) {
       clearTimeout(this.sessionInactivityTimers.get(sid));
     }
-    // 12-second inactivity timeout: close all session gates promptly when speech stops ($0 idle cost)
+    const secs = Math.round(SILENCE_AUTO_CLOSE_MS / 1000);
     const timer = setTimeout(() => {
       this.sessionInactivityTimers.delete(sid);
-      console.log(`[Soniox] Inactivity timeout: 12 seconds of silence for session "${sid}". Closing gates to stop billing ($0 cost).`);
+      console.log(`[Soniox] Inactivity timeout: ${secs} seconds of silence for session "${sid}". Closing gates to stop billing ($0 cost).`);
       this.closeSessionGates(sid);
     }, SILENCE_AUTO_CLOSE_MS);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
     this.sessionInactivityTimers.set(sid, timer);
   }
 
@@ -1273,6 +1493,11 @@ class SonioxGateManager extends EventEmitter {
     if (!this.isSessionActive(sid) || !this.isPublisherActive(sid)) {
       this.closeSessionGates(sid);
       return;
+    }
+
+    // Optional debug ring capture of raw PCM sent to Soniox (enabled only when SONIOX_DEBUG_FRAMES=1)
+    if (this.isDebugFramesEnabled()) {
+      this.recordDebugPcm(sid, pcmBuffer);
     }
 
     // Voice Activity Detection (VAD) via RMS sound energy calculation
@@ -1363,6 +1588,10 @@ class SonioxGateManager extends EventEmitter {
     gate.closing = true;
     gate.status = 'closing';
     clearInterval(gate.keepaliveTimer);
+    if (gate.idleFlushTimer) {
+      clearTimeout(gate.idleFlushTimer);
+      gate.idleFlushTimer = null;
+    }
     if (gate.emitTimer) {
       clearTimeout(gate.emitTimer);
       gate.emitTimer = null;
@@ -1483,12 +1712,27 @@ class SonioxGateManager extends EventEmitter {
         gateCount++;
       }
     }
+    const nowTs = Date.now();
+    const opensLastMinute = (this.recentGateOpenTimestamps || []).filter(t => (nowTs - t) < 60000).length;
     return {
       operational: this.isOperational,
       activeGateCount: gateCount,
       activeLanguages: Array.from(activeLanguages),
       sourceLang: sessionId ? this.getSourceLanguage(sessionId) : 'auto',
-      estimatedHourlyCost: (gateCount * 0.18).toFixed(2) + ' USD/hr'
+      estimatedHourlyCost: (gateCount * 0.18).toFixed(2) + ' USD/hr',
+      opensLastMinute,
+      maxOpensPerMinute: MAX_OPENS_PER_MIN,
+      cardConfig: {
+        minWords: CARD_MIN_WORDS,
+        minChars: CARD_MIN_CHARS,
+        idleFlushMs: CARD_IDLE_FLUSH_MS,
+        maxChars: CARD_MAX_CHARS,
+        commitOnEndpoint: CARD_COMMIT_ON_ENDPOINT,
+        maxEndpointDelayMs: MAX_ENDPOINT_DELAY_MS,
+        silenceAutoCloseMs: SILENCE_AUTO_CLOSE_MS,
+        partialThrottleMs: PARTIAL_THROTTLE_MS,
+        debugFramesEnabled: this.isDebugFramesEnabled()
+      }
     };
   }
 }

@@ -763,6 +763,7 @@
     element.textContent = '';
     element.className = (element.className + ' streaming').replace(/\s+/g, ' ');
     var idx = 0;
+    var cleanup = null;
 
     var timer = setInterval(function () {
       if (idx < words.length) {
@@ -775,11 +776,15 @@
       } else {
         clearInterval(timer);
         element.className = element.className.replace(/\bstreaming\b/g, '').replace(/\s+/g, ' ');
+        if (cleanup) {
+          var cIdx = activeStreamCleanups.indexOf(cleanup);
+          if (cIdx !== -1) activeStreamCleanups.splice(cIdx, 1);
+        }
         if (onComplete) onComplete();
       }
     }, delayMs);
 
-    var cleanup = function () {
+    cleanup = function () {
       clearInterval(timer);
       element.className = element.className.replace(/\bstreaming\b/g, '').replace(/\s+/g, ' ');
       element.textContent = fullText;
@@ -1272,6 +1277,35 @@
   }
 
   // ─── WEBSOCKET & DUAL-ENGINE WATCHDOG ───
+  var tvServerClockOffsetMs = 0;
+  var tvLatencySamples = [];
+
+  function syncTvClockOffset(serverTimeMs) {
+    if (typeof serverTimeMs === 'number' && !isNaN(serverTimeMs) && serverTimeMs > 0) {
+      tvServerClockOffsetMs = serverTimeMs - (new Date()).getTime();
+    }
+  }
+
+  function recordTvLatency(serverTs) {
+    if (typeof serverTs !== 'number' || isNaN(serverTs) || serverTs <= 0) return;
+    var estNow = (new Date()).getTime() + tvServerClockOffsetMs;
+    var delta = estNow - serverTs;
+    if (delta < 0) delta = 0;
+    if (delta < 60000) {
+      tvLatencySamples.push(delta);
+      if (tvLatencySamples.length > 60) tvLatencySamples.shift();
+    }
+  }
+
+  function getTvLatencyP95() {
+    if (tvLatencySamples.length === 0) return null;
+    var sorted = tvLatencySamples.slice(0).sort(function (a, b) { return a - b; });
+    var idx = Math.ceil(0.95 * sorted.length) - 1;
+    if (idx < 0) idx = 0;
+    if (idx >= sorted.length) idx = sorted.length - 1;
+    return Math.round(sorted[idx]);
+  }
+
   function startTvHeartbeat() {
     if (tvHeartbeatInterval) clearInterval(tvHeartbeatInterval);
     tvHeartbeatInterval = setInterval(function () {
@@ -1283,7 +1317,8 @@
             role: 'tv',
             language: targetLang,
             clientId: tvClientId,
-            deviceType: 'computer'
+            deviceType: 'computer',
+            latencyP95Ms: getTvLatencyP95()
           }));
         } catch (_) {}
       }
@@ -1347,6 +1382,7 @@
             }
           }
           if (data.type === 'JOINED_SUCCESS' && data.session) {
+            if (typeof data.serverTime === 'number') syncTvClockOffset(data.serverTime);
             if (!sessionId && data.sessionId) {
               sessionId = data.sessionId;
             }
@@ -1428,7 +1464,11 @@
               applyTranscriptsToFeed(data.transcripts);
             }
           }
+          if (data.type === 'PONG' && typeof data.serverTime === 'number') {
+            syncTvClockOffset(data.serverTime);
+          }
           if (data.type === 'STREAMING_TOKEN') {
+            if (typeof data.t === 'number') recordTvLatency(data.t);
             if (data.timestamp) seenKeys[data.timestamp] = true;
             if (data.seq) {
               seenKeys['seq_' + data.seq] = true;

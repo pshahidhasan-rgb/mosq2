@@ -43,6 +43,7 @@ const ttsService = new TTSService(process.env.CARTESIA_API_KEY);
 const sttService = new STTService(process.env.GLADIA_API_KEYS || process.env.GLADIA_API_KEY);
 const quranAiDetector = new QuranAIDetector(openrouterKey, openrouterModel);
 const sonioxService = require('./services/sonioxService');
+const latencyMetrics = require('./services/latencyMetrics');
 
 // Active session tracking for STT distribution
 let activeLiveSessionId = 'jumuah-live-4b2c1d';
@@ -114,42 +115,70 @@ async function processTranscript({ text, isFinal, source, sessionId }) {
   // Quran detection DISABLED — always use pure translation pipeline
   const ayahMatch = null;
 
-  // Step 2: Multi-language Translation — always runs
-  const targetLanguages = ['en', 'ar', 'uz', 'bn', 'ur', 'fr', 'zh', 'zh-TW', 'tr', 'id', 'so'];
+  // Step 2: Fast-path English + Arabic broadcast FIRST (never block display on 10 unused languages or TTS)
+  const targetLanguages = ['en', 'ar'];
   const translations = await translationService.translateMultiple(cleanArabic, targetLanguages);
+  const seq = sonioxService.nextSessionSeq(targetSessionId);
+  const ts = new Date().toISOString();
 
-  // Step 3: Low-Latency Spoken Audio Generation for Earbuds (Cartesia / Sonic)
-  const audioByLanguage = {};
-  const stats = sessionManager.getSessionStats(targetSessionId);
-  const neededAudioLangs = Object.keys(stats.languageCounts);
-
-  // Always generate at least for English and active attendee languages
-  if (!neededAudioLangs.includes('en')) neededAudioLangs.push('en');
-
-  const ttsPromises = neededAudioLangs.map(async (lang) => {
-    try {
-      const textToSpeak = translations[lang] || translations.en || cleanArabic;
-      const audioResult = await ttsService.generateSpeech(textToSpeak, lang);
-      if (audioResult) {
-        audioByLanguage[lang] = audioResult;
-      }
-    } catch (err) {
-      console.warn(`[TTS] Failed generating audio for ${lang}:`, err.message);
-    }
-  });
-
-  await Promise.all(ttsPromises);
-
-  // Step 4: Instant Multi-Screen & Earbud Broadcast to THIS specific session room
+  // Step 3: Instant Multi-Screen Broadcast to THIS specific session room (TTS off critical path)
   const broadcastPayload = {
+    seq,
     arabicText: cleanArabic,
     translations,
     ayahData: null,  // Quran detection disabled
-    audioByLanguage,
-    timestamp: new Date().toISOString()
+    audioByLanguage: {},
+    timestamp: ts
   };
 
-  sessionManager.broadcastTranslations(targetSessionId, broadcastPayload);
+  const storedEntry = sessionManager.broadcastTranslations(targetSessionId, broadcastPayload);
+
+  // Step 4: Asynchronously translate ONLY other active/activated session languages and send follow-up patches
+  const activeTargetLangs = Array.from(new Set([
+    ...Array.from(session.activatedLanguages || []),
+    ...sessionManager.getLiveRequiredLanguages(targetSessionId)
+  ])).filter(l => l && !targetLanguages.includes(l));
+
+  if (activeTargetLangs.length > 0) {
+    translationService.translateMultiple(cleanArabic, activeTargetLangs).then((extraResults) => {
+      for (const [langCode, textVal] of Object.entries(extraResults || {})) {
+        if (!textVal || !textVal.trim() || isCorruptOrMissingText(textVal, langCode)) continue;
+        translations[langCode] = textVal;
+        if (storedEntry && storedEntry.translations) {
+          storedEntry.translations[langCode] = textVal;
+        }
+        sessionManager.broadcastStreamingToken(targetSessionId, {
+          lang: langCode,
+          translatedChunk: textVal,
+          originalChunk: cleanArabic,
+          originalFull: cleanArabic,
+          translatedFull: textVal,
+          isReplacement: true,
+          isFinal: true,
+          seq,
+          timestamp: ts
+        });
+      }
+    }).catch((err) => {
+      console.warn('[Fallback Async Translation] Error:', err.message);
+    });
+  }
+
+  // Optional async TTS off critical path (opt-in via ENABLE_FALLBACK_TTS=true)
+  if (process.env.ENABLE_FALLBACK_TTS === 'true') {
+    const stats = sessionManager.getSessionStats(targetSessionId);
+    const neededAudioLangs = Object.keys(stats.languageCounts || {});
+    if (!neededAudioLangs.includes('en')) neededAudioLangs.push('en');
+    Promise.all(neededAudioLangs.map(async (lang) => {
+      try {
+        const textToSpeak = translations[lang] || translations.en || cleanArabic;
+        await ttsService.generateSpeech(textToSpeak, lang);
+      } catch (err) {
+        console.warn(`[TTS] Failed generating async audio for ${lang}:`, err.message);
+      }
+    })).catch(() => {});
+  }
+
   return broadcastPayload;
 }
 
@@ -295,6 +324,7 @@ sessionManager.on('session_paused', ({ sessionId }) => {
 sessionManager.on('session_ended', ({ sessionId }) => {
   if (sessionId) {
     sessionManager.setPublisherState(sessionId, false);
+    sonioxService.dumpDebugSession(sessionId);
   }
   if (sonioxService.isConfigured() && sessionId) {
     console.log(`[Lifecycle] Session "${sessionId}" ended — immediately closing Soniox gates ($0 cost).`);
@@ -305,6 +335,8 @@ sessionManager.on('session_ended', ({ sessionId }) => {
 sessionManager.on('session_deleted', ({ sessionId }) => {
   if (sessionId) {
     sessionManager.setPublisherState(sessionId, false);
+    sonioxService.dumpDebugSession(sessionId);
+    latencyMetrics.clearSession(sessionId);
   }
   if (sonioxService.isConfigured() && sessionId) {
     console.log(`[Lifecycle] Session "${sessionId}" deleted — immediately closing Soniox gates ($0 cost).`);
@@ -381,9 +413,16 @@ sonioxService.on('connected', ({ sessionId, lang }) => {
 const lastIndirectPartialTime = new Map();
 const sessionRollingRevisions = new Map();
 
+sonioxService.on('soniox_tokens', ({ sessionId, ts }) => {
+  if (sessionId && sessionId !== 'default') {
+    latencyMetrics.recordFirstToken(sessionId, ts || Date.now());
+  }
+});
+
 // Broadcast real-time streaming tokens (sub-200ms word-by-word) strictly to the target session room
 sonioxService.on('token_stream', ({ sessionId, lang, translatedChunk, originalChunk, originalFull, translatedFull, isReplacement, isFinal, seq, timestamp }) => {
   if (!sessionId || sessionId === 'default') return;
+  const sendStart = Date.now();
   sessionManager.broadcastStreamingToken(sessionId, {
     lang,
     translatedChunk,
@@ -393,8 +432,12 @@ sonioxService.on('token_stream', ({ sessionId, lang, translatedChunk, originalCh
     isReplacement,
     isFinal,
     seq,
-    timestamp
+    timestamp,
+    t: sendStart
   });
+  if (isFinal) {
+    latencyMetrics.recordWsSend(sessionId, Date.now() - sendStart);
+  }
 
   // For active indirect languages (e.g. uz, so), provide throttled rolling translation during sustained speech
   if (!isFinal && originalFull && originalFull.trim().length > 2) {
@@ -463,6 +506,7 @@ const isCorruptOrMissingText = (str, targetL) => {
 // Session transcripts are merged by sequence (seq) so all translated languages accumulate.
 sonioxService.on('sentence_finalized', ({ sessionId, lang, translatedText, finalText, originalText, seq, timestamp }) => {
   if (!sessionId || sessionId === 'default') return;
+  latencyMetrics.recordCommit(sessionId, Date.now());
 
   const session = sessionManager.getSession(sessionId);
   if (!session || session.status !== 'active') return;
@@ -694,6 +738,7 @@ app.get('/api/status', (req, res) => {
       sonioxConfigured: sonioxService.isConfigured()
     },
     sonioxGates: sonioxService.getStatus(),
+    latency: latencyMetrics.getSummary(),
     activeSessionId: activeLiveSessionId,
     timestamp: new Date().toISOString()
   });
@@ -1137,8 +1182,10 @@ wss.on('connection', (ws, req) => {
               sessionManager.touchPublisherLease(userSessionId, 10000);
             }
             if (sonioxService.isConfigured()) {
+              latencyMetrics.recordPcmChunk(session.id, true);
               sonioxService.broadcastAudio(pcm, session.id);
             } else {
+              latencyMetrics.recordPcmChunk(session.id, true);
               sttService.sendAudioChunk(pcm);
             }
           }
@@ -1188,7 +1235,8 @@ wss.on('connection', (ws, req) => {
           type: 'JOINED_SUCCESS',
           sessionId: userSessionId,
           session: currentSession,
-          stats: sessionManager.getSessionStats(userSessionId)
+          stats: sessionManager.getSessionStats(userSessionId),
+          serverTime: Date.now()
         }));
       }
 
@@ -1198,7 +1246,10 @@ wss.on('connection', (ws, req) => {
           language: msg.language,
           clientId: msg.clientId
         });
-        ws.send(JSON.stringify({ type: 'PONG' }));
+        if (typeof msg.latencyP95Ms === 'number') {
+          latencyMetrics.recordClientHeartbeat(userSessionId, msg.role || userRole, msg.latencyP95Ms);
+        }
+        ws.send(JSON.stringify({ type: 'PONG', serverTime: Date.now() }));
       }
 
       if (msg.type === 'CHANGE_LANGUAGE') {
@@ -1269,6 +1320,12 @@ wss.on('connection', (ws, req) => {
         const targetSid = msg.sessionId || userSessionId;
         if (targetSid && userRole === 'admin') {
           sessionManager.touchPublisherLease(targetSid, 10000);
+          latencyMetrics.recordAdminHeartbeat(targetSid, {
+            lateFrames: msg.lateFrames,
+            tabHidden: msg.tabHidden,
+            sampleRate: msg.sampleRate,
+            usingWorklet: msg.usingWorklet
+          });
         }
       }
 
@@ -1300,6 +1357,7 @@ wss.on('connection', (ws, req) => {
             sessionManager.touchPublisherLease(session.id, 10000);
           }
           const audioBuffer = Buffer.from(msg.base64Audio, 'base64');
+          latencyMetrics.recordPcmChunk(session.id, true);
           if (sonioxService.isConfigured()) {
             sonioxService.broadcastAudio(audioBuffer, session.id);
           } else {

@@ -206,8 +206,9 @@ async function run() {
   // 1. Client JS syntax & ES5 checks
   execSync(`node "${path.join(ROOT, 'test/es5_syntax_test.js')}"`, { stdio: 'inherit' });
   execSync(`node --check "${path.join(ROOT, 'public/admin.js')}"`);
+  execSync(`node --check "${path.join(ROOT, 'public/pcm-worklet.js')}"`);
   execSync(`node --check "${path.join(ROOT, 'public/join.js')}"`);
-  console.log('  PASS: display.js (strict ES5), admin.js, and join.js syntax checks passed');
+  console.log('  PASS: display.js (strict ES5), admin.js, pcm-worklet.js, and join.js syntax checks passed');
 
   // 2. Verify Admin HTML/JS & Display HTML alignment controls exist
   const adminHtml = fs.readFileSync(path.join(ROOT, 'public/admin.html'), 'utf8');
@@ -313,25 +314,25 @@ async function run() {
     ]
   });
 
-  // Frame 2: Imam starts fast Arabic Du'a; Soniox emits original(ar) FIRST in its own frame
+  // Frame 2: Imam starts fast Arabic Du'a; Soniox emits original(ar) FIRST in its own frame (with full stops)
   sonioxService.handleSonioxMessage(fakeGate, {
     tokens: [
-      { text: 'اللهم انصر الإسلام وعز المسلمين، اللهم فك أسر بيت المقدس يا رب العالمين، ', language: 'ar', translation_status: 'original', is_final: true }
+      { text: 'اللهم انصر الإسلام وعز المسلمين. اللهم فك أسر بيت المقدس يا رب العالمين. ', language: 'ar', translation_status: 'original', is_final: true }
     ]
   });
 
   // Frame 3: Soniox emits translation(en) tokens in the NEXT frame (must NOT split away from Frame 2!)
   sonioxService.handleSonioxMessage(fakeGate, {
     tokens: [
-      { text: 'O Allah, grant victory to Islam and honour the Muslims, O Allah, liberate Bayt al-Maqdis, O Lord of the worlds,', language: 'en', translation_status: 'translation', is_final: true }
+      { text: 'O Allah, grant victory to Islam and honour the Muslims. O Allah, liberate Bayt al-Maqdis, O Lord of the worlds.', language: 'en', translation_status: 'translation', is_final: true }
     ]
   });
 
-  // Frame 4: Repetition + Allahu Akbar + Divine Names + concluding dua with endpoint
+  // Frame 4: Repetition + Allahu Akbar + concluding dua with full stops & endpoint
   sonioxService.handleSonioxMessage(fakeGate, {
     tokens: [
-      { text: 'الله أكبر، يا رحمن يا رحيم، اللهم فك أسر بيت المقدس يا رب العالمين، اللهم بارك لنا في أولادنا.', language: 'ar', translation_status: 'original', is_final: true },
-      { text: ' Allahu Akbar, Ya Rahman Ya Rahim, O Allah, liberate Bayt al-Maqdis, O Lord of the worlds, O Allah, bless our children.', language: 'en', translation_status: 'translation', is_final: true },
+      { text: 'الله أكبر، يا رحمن يا رحيم، اللهم فك أسر بيت المقدس يا رب العالمين. اللهم بارك لنا في أولادنا.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: ' Allahu Akbar, Ya Rahman Ya Rahim, O Allah, liberate Bayt al-Maqdis, O Lord of the worlds. O Allah, bless our children.', language: 'en', translation_status: 'translation', is_final: true },
       { text: '<end>', is_final: true }
     ]
   });
@@ -341,8 +342,12 @@ async function run() {
     clearTimeout(fakeGate.emitTimer);
     fakeGate.emitTimer = null;
   }
+  if (fakeGate.idleFlushTimer) {
+    clearTimeout(fakeGate.idleFlushTimer);
+    fakeGate.idleFlushTimer = null;
+  }
 
-  assert(interleavedCommits.length >= 5, `Expected >= 5 commits (English + petition-split Arabic Du'as), got ${interleavedCommits.length}: ${JSON.stringify(interleavedCommits.map(c => c.translated))}`);
+  assert.strictEqual(interleavedCommits.length, 5, `Expected 5 commits (1 English + 4 full-stop Arabic Du'as), got ${interleavedCommits.length}: ${JSON.stringify(interleavedCommits.map(c => c.translated))}`);
   assert.strictEqual(interleavedCommits[0].translated, 'Dear brothers and sisters, raise your hands in dua.');
   assert(
     interleavedCommits[1].arabic.includes('اللهم انصر الإسلام') &&
@@ -354,10 +359,15 @@ async function run() {
     'Expected Soniox commit to pass translation through cleanly without overriding Allahu Akbar'
   );
 
-  // Verify custom 99 Names & Takbir dictionary overrides are removed (default pre-custom behavior)
+  // Verify custom 99 Names & Takbir dictionary overrides are removed AND Step 2 Soniox config improvements are active
   assert(!fs.existsSync(path.join(ROOT, 'server/services/islamicTerms.js')), 'islamicTerms.js custom dictionary must be removed');
   const defaultCfg = sonioxService.buildConfig('en', 'test-default-cfg');
   assert(!defaultCfg.context.text, 'Soniox config must not inject 99 Names instruction text');
+  assert.strictEqual(defaultCfg.max_endpoint_delay_ms, 3000, 'Soniox buildConfig must set max_endpoint_delay_ms=3000');
+  assert(
+    defaultCfg.context.terms.some(t => t.includes('ربنا اغفر لي ولوالدي وللمؤمنين')),
+    'Soniox context.terms must include common Du\'a recognition hints'
+  );
   assert(
     !defaultCfg.context.general.some(g => g.key === 'takbir_rule' || g.key === 'names_of_allah'),
     'Soniox context.general must not inject takbir_rule or names_of_allah'
@@ -366,7 +376,7 @@ async function run() {
     defaultCfg.context.translation_terms.some(t => t.source === 'الله أكبر' && t.target === 'Allahu Akbar'),
     'Soniox GLOSSARY.en must restore original Allahu Akbar mapping'
   );
-  console.log('  PASS: Interleaved Soniox frames pair original(ar)+translation(en) even across <end> endpoints, and custom 99 Names/Takbir dictionary is removed');
+  console.log('  PASS: Interleaved Soniox frames pair original(ar)+translation(en) by sentence terminators, and Soniox config verified');
 
   // 4b. Async Arabic-ahead-of-English & short repeated Du'a splitting (must NOT steal remaining Arabic for Card 1!)
   const asyncCommits = [];
@@ -386,14 +396,15 @@ async function run() {
     liveOr: '',
     lastSpokenLang: null,
     emitTimer: null,
+    idleFlushTimer: null,
     ws: null
   };
 
-  // Arabic NMT lag simulation: Soniox finalizes ALL 3 Arabic Du'a clauses FIRST,
+  // Arabic NMT lag simulation: Soniox finalizes ALL 3 full-stop Arabic Du'as FIRST,
   // then English translation finishes Card 1 while Cards 2-3 arrive in next frame!
   sonioxService.handleSonioxMessage(asyncGate, {
     tokens: [
-      { text: 'اللهم بارك لنا في أولادنا، اللهم بارك لنا في أزواجنا، اللهم بارك لنا في أزواجنا.', language: 'ar', translation_status: 'original', is_final: true }
+      { text: 'اللهم بارك لنا في أولادنا. اللهم بارك لنا في أزواجنا. اللهم بارك لنا في أزواجنا.', language: 'ar', translation_status: 'original', is_final: true }
     ]
   });
   sonioxService.handleSonioxMessage(asyncGate, {
@@ -404,7 +415,7 @@ async function run() {
   });
   sonioxService.handleSonioxMessage(asyncGate, {
     tokens: [
-      { text: ' O Allah, bless us in our spouses, O Allah, bless us in our spouses.', language: 'en', translation_status: 'translation', is_final: true },
+      { text: ' O Allah, bless us in our spouses. O Allah, bless us in our spouses.', language: 'en', translation_status: 'translation', is_final: true },
       { text: '<end>', is_final: true }
     ]
   });
@@ -414,8 +425,12 @@ async function run() {
     clearTimeout(asyncGate.emitTimer);
     asyncGate.emitTimer = null;
   }
+  if (asyncGate.idleFlushTimer) {
+    clearTimeout(asyncGate.idleFlushTimer);
+    asyncGate.idleFlushTimer = null;
+  }
 
-  assert.strictEqual(asyncCommits.length, 3, `Expected 3 distinct Du'a cards even under NMT lag, got ${asyncCommits.length}: ${JSON.stringify(asyncCommits)}`);
+  assert.strictEqual(asyncCommits.length, 3, `Expected 3 distinct full-stop Du'a cards under NMT lag, got ${asyncCommits.length}: ${JSON.stringify(asyncCommits)}`);
   assert(
     asyncCommits[0].arabic.includes('أولادنا') && !asyncCommits[0].arabic.includes('أزواجنا'),
     `Card 1 must NOT steal Cards 2-3 Arabic when English lags! Got: "${asyncCommits[0].arabic}"`
@@ -424,7 +439,7 @@ async function run() {
     asyncCommits[1].arabic.includes('أزواجنا') && asyncCommits[2].arabic.includes('أزواجنا'),
     `Repeated Du'a Cards 2 and 3 must both retain their Arabic text! Got Card2="${asyncCommits[1].arabic}", Card3="${asyncCommits[2].arabic}"`
   );
-  console.log('  PASS: NMT-lagged Arabic Du\'as split 1-to-1 with zero stolen Arabic & zero collapsed repetitions');
+  console.log('  PASS: NMT-lagged Arabic Du\'as split 1-to-1 by sentence terminators with zero stolen Arabic & zero collapsed repetitions');
 
   // 4c. Real-life VM execution of public/join.js mobile card system with full Khutbah + Jumu'ah Du'a stream
   const joinJsCode = fs.readFileSync(path.join(ROOT, 'public/join.js'), 'utf8');
@@ -884,6 +899,203 @@ async function run() {
   assert.strictEqual(jumpBtn.style.display, 'none');
   console.log('  PASS: Single-gate close/finalize dedup & mobile scroll/Latest button verified');
 
+  // 4g. Audit Plan Acceptance Tests:
+  //   - Scenarios A/B/C/D (full-stop-only card policy, zero fragmentation on pauses/commas/tiny stops/flips)
+  //   - Step 6 strict same-language seq-merge (two similar short du'as MUST keep distinct seqs!)
+  //   - Step 5.3 transient 400 "No audio received" handling
+  //   - Step 0 SONIOX_DEBUG_FRAMES ring buffer + WAV/JSON dump
+  //   - Step 3 Admin FIR anti-aliasing downsampler + UI DSP controls
+  //   - Step 5.1/5.2 broadcastStreamingToken single stringify & never dropping isFinal for slow clients
+  //   - Step 5.6 mobile MAX_DOM_CARDS=150 DOM pruning
+  {
+    const auditMgr = new SonioxGateManager('test-api-key-audit-9876543210');
+    auditMgr.activeGates.clear();
+    const auditCommits = [];
+    auditMgr.on('commit', (ev) => {
+      if (ev.sessionId.startsWith('audit-')) auditCommits.push(ev);
+    });
+    const mkAuditGate = (sid, gen = 1) => ({
+      gateKey: `${sid}:en`,
+      sessionId: sid,
+      lang: 'en',
+      subLanguages: new Set(['en']),
+      generation: gen,
+      commitsInGen: 0,
+      stableTr: '',
+      liveTr: '',
+      stableOr: '',
+      liveOr: '',
+      lastSpokenLang: null,
+      emitTimer: null,
+      idleFlushTimer: null,
+      ws: null,
+      closing: false
+    });
+    const T = (text, language, translation_status, is_final = true) => ({ text, language, translation_status, is_final });
+
+    // Scenario A: 1 Du'a with 3 <end> pauses, commas inside, 1 final full stop -> 1 card
+    auditCommits.length = 0;
+    const gA = mkAuditGate('audit-scen-a');
+    auditMgr.handleSonioxMessage(gA, { tokens: [T('رب اجعلني مقيم الصلاة', 'ar', 'original'), T('My Lord, make me an establisher of prayer,', 'en', 'translation')] });
+    auditMgr.handleSonioxMessage(gA, { tokens: [T('<end>', 'ar', 'none')] });
+    auditMgr.handleSonioxMessage(gA, { tokens: [T('ومن ذريتي', 'ar', 'original'), T('and from my descendants,', 'en', 'translation')] });
+    auditMgr.handleSonioxMessage(gA, { tokens: [T('<end>', 'ar', 'none')] });
+    auditMgr.handleSonioxMessage(gA, { tokens: [T('ربنا وتقبل دعاء.', 'ar', 'original'), T('our Lord, and accept my supplication.', 'en', 'translation')] });
+    auditMgr.handleSonioxMessage(gA, { tokens: [T('<end>', 'ar', 'none')] });
+    if (gA.idleFlushTimer) clearTimeout(gA.idleFlushTimer);
+    assert.strictEqual(auditCommits.length, 1, `Scenario A must produce 1 card, got ${auditCommits.length}`);
+    assert(auditCommits[0].arabic.includes('مقيم الصلاة ومن ذريتي ربنا وتقبل دعاء'), `Scenario A Arabic must join cleanly with spaces, got "${auditCommits[0].arabic}"`);
+
+    // Scenario B: 1 long Du'a with commas only (no full stop, no pauses) -> 1 card on idle flush, 0 mid-comma cuts
+    auditCommits.length = 0;
+    const gB = mkAuditGate('audit-scen-b');
+    auditMgr.handleSonioxMessage(gB, {
+      tokens: [
+        T('ربنا اغفر لي ولوالدي وللمؤمنين يوم يقوم الحساب، ربنا آتنا في الدنيا حسنة وفي الآخرة حسنة وقنا عذاب النار', 'ar', 'original'),
+        T('Our Lord, forgive me and my parents and the believers on the Day the account is established, our Lord, give us good in this world and good in the Hereafter and protect us from the torment of the Fire', 'en', 'translation')
+      ]
+    });
+    assert.strictEqual(auditCommits.length, 0, 'Scenario B commas must NOT prematurely commit before full stop or idle flush');
+    auditMgr.commit(gB, 'idle-flush', false);
+    assert.strictEqual(auditCommits.length, 1, 'Scenario B idle flush must emit exactly 1 unified card');
+
+    // Scenario C: Tiny ASR full-stop fragments (< 4 words) merge forward cleanly instead of creating 1-2 word cards
+    auditCommits.length = 0;
+    const gC = mkAuditGate('audit-scen-c');
+    auditMgr.handleSonioxMessage(gC, { tokens: [T('ربي.', 'ar', 'original'), T('My Lord.', 'en', 'translation')] });
+    assert.strictEqual(auditCommits.length, 0, 'Tiny 2-word fragment "My Lord." must NOT commit as standalone card');
+    auditMgr.handleSonioxMessage(gC, { tokens: [T('من صلاتي ومن ذريتي.', 'ar', 'original'), T('From my prayer and my descendants.', 'en', 'translation')] });
+    assert.strictEqual(auditCommits.length, 1, 'Merged fragment + sentence must commit as 1 card');
+    assert(auditCommits[0].translated.includes('My Lord.') && auditCommits[0].translated.includes('descendants.'));
+    auditMgr.handleSonioxMessage(gC, { tokens: [T('يا ربنا.', 'ar', 'original'), T('O our Lord.', 'en', 'translation')] });
+    assert.strictEqual(auditCommits.length, 1, 'Tiny 3-word fragment "O our Lord." must stay buffered for forward merge');
+    auditMgr.handleSonioxMessage(gC, { tokens: [T('ربنا اغفر لي ولوالدي وللمؤمنين يوم يقوم الحساب.', 'ar', 'original'), T('Forgive me and my parents and the believers on the Day of Reckoning.', 'en', 'translation')] });
+    if (gC.idleFlushTimer) clearTimeout(gC.idleFlushTimer);
+    assert.strictEqual(auditCommits.length, 2, 'Short fragment "O our Lord." must merge forward into next sentence -> 2 total full cards, zero tiny cards');
+    assert(auditCommits[1].translated.includes('O our Lord.') && auditCommits[1].translated.includes('Day of Reckoning.'));
+
+    // Scenario D: Language flip en -> ar -> en without full stop -> 0 cuts at flip, 1 card on flush
+    auditCommits.length = 0;
+    const gD = mkAuditGate('audit-scen-d');
+    auditMgr.handleSonioxMessage(gD, { tokens: [T('Now let us make dua together and say ameen after every', 'en', 'none')] });
+    auditMgr.handleSonioxMessage(gD, { tokens: [T('اللهم اغفر لنا وارحمنا', 'ar', 'original'), T('O Allah forgive us and have mercy on us', 'en', 'translation')] });
+    auditMgr.handleSonioxMessage(gD, { tokens: [T('and say ameen', 'en', 'none')] });
+    assert.strictEqual(auditCommits.length, 0, 'Scenario D language flips without full stop must NOT force premature cards');
+    auditMgr.commit(gD, 'idle-flush', false);
+    assert.strictEqual(auditCommits.length, 1, 'Scenario D must flush as 1 single card');
+
+    // Step 6: Strict same-language seq-merge — two DIFFERENT short du'as sharing most words within 1s across gen boundary MUST NOT merge!
+    auditCommits.length = 0;
+    const gMerge1 = mkAuditGate('audit-strict-merge', 1);
+    const gMerge2 = mkAuditGate('audit-strict-merge', 2);
+    auditMgr.handleSonioxMessage(gMerge1, {
+      tokens: [
+        T('اللهم ارحم موتانا وموتى المسلمين.', 'ar', 'original'),
+        T('O Allah, have mercy on our deceased and all Muslim deceased.', 'en', 'translation')
+      ]
+    });
+    auditMgr.handleSonioxMessage(gMerge2, {
+      tokens: [
+        T('اللهم ارحم موتانا وموتى المؤمنين.', 'ar', 'original'),
+        T('O Allah, have mercy on our deceased and all believing deceased.', 'en', 'translation')
+      ]
+    });
+    if (gMerge1.idleFlushTimer) clearTimeout(gMerge1.idleFlushTimer);
+    if (gMerge2.idleFlushTimer) clearTimeout(gMerge2.idleFlushTimer);
+    assert.strictEqual(auditCommits.length, 2);
+    assert.notStrictEqual(
+      auditCommits[0].seq,
+      auditCommits[1].seq,
+      'Two different short du\'as sharing words must NEVER overwrite each other under same seq'
+    );
+
+    // Step 5.3: 400 "No audio received." closes quietly as transient idle (not unsupported language error)
+    const g400 = mkAuditGate('audit-400-transient', 1);
+    g400.ws = { close() {} };
+    auditMgr.activeGates.set(g400.gateKey, g400);
+    auditMgr.handleSonioxMessage(g400, { error_code: 400, error_message: 'No audio received.' });
+    assert.strictEqual(g400.status, 'closed');
+    assert(!auditMgr.activeGates.has(g400.gateKey), 'Transient 400 idle gate must remove itself cleanly');
+
+    // Step 0: SONIOX_DEBUG_FRAMES ring buffer + WAV/JSON dump
+    auditMgr.debugEnabled = true;
+    auditMgr.recordDebugPcm('audit-dbg', Buffer.alloc(6400));
+    auditMgr.recordDebugFrame('audit-dbg', 'audit-dbg:en', { tokens: [{ text: 'test', is_final: true }] });
+    const dbgDir = auditMgr.dumpDebugSession('audit-dbg');
+    assert(dbgDir && fs.existsSync(path.join(dbgDir, 'frames.json')), 'Debug dump must create frames.json');
+    assert(fs.existsSync(path.join(dbgDir, 'audio.wav')), 'Debug dump must create playable audio.wav');
+    const wavHeader = fs.readFileSync(path.join(dbgDir, 'audio.wav')).slice(0, 4).toString('ascii');
+    assert.strictEqual(wavHeader, 'RIFF', 'Debug audio.wav must contain valid RIFF WAV header');
+    fs.rmSync(dbgDir, { recursive: true, force: true });
+    auditMgr.debugEnabled = false;
+
+    // Step 5.1 & 5.2: broadcastStreamingToken pre-serializes once, never drops isFinal, drops partials > 64KB
+    const { SessionManager } = require('../server/sessionManager');
+    const smBench = new SessionManager();
+    await smBench.createSession({ sessionId: 'bench-100', mosqueName: 'Bench Masjid', primaryLanguage: 'en' });
+    const fastMsgs = [];
+    const slowMsgs = [];
+    const slowWs = { readyState: 1, bufferedAmount: 200 * 1024, send: (m) => slowMsgs.push(JSON.parse(m)) };
+    smBench.addSubscriber('bench-100', slowWs, { role: 'attendee', language: 'en', clientId: 'slow-1' });
+    for (let i = 0; i < 100; i++) {
+      smBench.addSubscriber('bench-100', {
+        readyState: 1,
+        bufferedAmount: 0,
+        send: (m) => { if (i === 0) fastMsgs.push(JSON.parse(m)); }
+      }, { role: 'attendee', language: 'en', clientId: `fast-${i}` });
+    }
+    const benchStart = Date.now();
+    smBench.broadcastStreamingToken('bench-100', {
+      lang: 'en', originalFull: 'بسم الله', translatedFull: 'In the name', isReplacement: true, isFinal: false, seq: 1
+    });
+    smBench.broadcastStreamingToken('bench-100', {
+      lang: 'en', originalFull: 'بسم الله الرحمن الرحيم.', translatedFull: 'In the name of Allah, the Most Gracious, the Most Merciful.', isReplacement: true, isFinal: true, seq: 1
+    });
+    const benchElapsed = Date.now() - benchStart;
+    const fastTokens = fastMsgs.filter(m => m.type === 'STREAMING_TOKEN');
+    const slowTokens = slowMsgs.filter(m => m.type === 'STREAMING_TOKEN');
+    assert.strictEqual(fastTokens.length, 2, 'Fast attendee must receive both partial and final');
+    assert.strictEqual(typeof fastTokens[1].t, 'number', 'Outgoing STREAMING_TOKEN must stamp numeric server timestamp t');
+    assert.strictEqual(slowTokens.length, 1, 'Slow client (>64KB buffered) must skip partial but NEVER drop isFinal');
+    assert.strictEqual(slowTokens[0].isFinal, true, 'Slow client must still receive finalized card');
+    assert(benchElapsed < 100, `100-listener fan-out must stay fast (<100ms), took ${benchElapsed}ms`);
+
+    // Step 3: Admin HTML mic DSP toggle & FIR anti-aliasing downsampler check
+    assert(adminHtml.includes('id="chk-mic-dsp"'), 'admin.html must include DSP toggle checkbox');
+    assert(adminHtml.includes('id="mic-level-status"'), 'admin.html must include mic level status badge');
+    assert(adminHtml.includes('id="mic-health-warning"'), 'admin.html must include mic health warning banner');
+    // Test FIR downsampler in isolation: 48kHz -> 16kHz must preserve DC (0.5) & strongly attenuate 14kHz alias!
+    const adminJsSrc = fs.readFileSync(path.join(ROOT, 'public/admin.js'), 'utf8');
+    const firSrcMatch = adminJsSrc.match(/const firKernelCache[\s\S]*?return output;\n\}/);
+    assert(firSrcMatch, 'admin.js must define FIR downsampleTo16kPCM');
+    const firSandbox = { Map, Float32Array, Int16Array, Math };
+    vm.runInNewContext(`${firSrcMatch[0]}; this.downsampleTo16kPCM = downsampleTo16kPCM;`, firSandbox);
+    const dcIn = new Float32Array(4800).fill(0.5);
+    const dcOut = firSandbox.downsampleTo16kPCM(dcIn, 48000, 16000);
+    assert.strictEqual(dcOut.length, 1600);
+    assert(Math.abs(dcOut[800] - Math.round(0.5 * 0x7FFF)) <= 10, 'FIR downsampler must preserve DC gain accurately');
+    // 14kHz tone at 48kHz (above 8kHz Nyquist of 16kHz!) must be heavily attenuated (< 15% of full scale)
+    const aliasIn = new Float32Array(4800);
+    for (let i = 0; i < aliasIn.length; i++) aliasIn[i] = Math.sin(2 * Math.PI * 14000 * (i / 48000));
+    const aliasOut = firSandbox.downsampleTo16kPCM(aliasIn, 48000, 16000);
+    let maxAlias = 0;
+    for (let i = 50; i < aliasOut.length - 50; i++) maxAlias = Math.max(maxAlias, Math.abs(aliasOut[i]) / 0x7FFF);
+    assert(maxAlias < 0.15, `FIR anti-alias filter must suppress 14kHz tone before 16kHz decimation (peak=${maxAlias.toFixed(3)})`);
+
+    // Step 5.6: Mobile DOM card pruning (MAX_DOM_CARDS = 150) while preserving segments Map
+    for (let seqNum = 20; seqNum < 185; seqNum++) {
+      mApi.handleStreamingTokenMobile({
+        lang: 'en', seq: seqNum, isFinal: true, isReplacement: true,
+        originalFull: `اللهم بارك لنا رقم ${seqNum}.`,
+        translatedFull: `O Allah, bless us in sentence number ${seqNum}.`
+      });
+    }
+    assert(joinEls['manuscript-history'].children.length <= 150, `Mobile DOM must prune cards beyond 150, got ${joinEls['manuscript-history'].children.length}`);
+    assert(mApi.segments.size >= 165, 'Mobile segments Map must retain full history in memory');
+
+    console.log('  PASS: Audit plan acceptance tests (Scenarios A–D, strict seq-merge, 400 idle, debug WAV, FIR filter, 100-listener fan-out, mobile 150-card cap) verified');
+  }
+
   // Verify admin.js suppresses Web Speech during normal pauses & checks isSonioxDegraded
   const adminJsCode = fs.readFileSync(path.join(ROOT, 'public/admin.js'), 'utf8');
   assert(!adminJsCode.includes('lastSonioxTokenTime < 3500'), 'admin.js must not re-enable Web Speech on 3.5s pause');
@@ -935,8 +1147,14 @@ async function run() {
     const startRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/start`, {});
     assert.strictEqual(startRes.status, 200);
 
-    // Check browser_mic fallback suppression when publisher lease is active and Soniox is configured
+    // Check /api/status latency & cardConfig telemetry + browser_mic fallback suppression
     const statusRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/status`);
+    assert.strictEqual(statusRes.status, 200);
+    assert(statusRes.data && typeof statusRes.data.latency === 'object', '/api/status must expose latency telemetry object');
+    assert(statusRes.data.sonioxGates && statusRes.data.sonioxGates.cardConfig, '/api/status must expose sonioxGates.cardConfig');
+    assert.strictEqual(statusRes.data.sonioxGates.cardConfig.minWords, 4);
+    assert.strictEqual(statusRes.data.sonioxGates.cardConfig.idleFlushMs, 2500);
+    assert.strictEqual(statusRes.data.sonioxGates.cardConfig.commitOnEndpoint, false);
     if (statusRes.data && statusRes.data.providers && statusRes.data.providers.sonioxConfigured) {
       await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/publisher-lease`, {
         active: true,

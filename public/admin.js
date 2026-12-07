@@ -876,10 +876,104 @@ btnToggleMic.addEventListener('click', async () => {
   }
 });
 
+const chkMicDsp = document.getElementById('chk-mic-dsp');
+const micLevelStatusEl = document.getElementById('mic-level-status');
+const micCaptureModeEl = document.getElementById('mic-capture-mode');
+const micHealthWarningEl = document.getElementById('mic-health-warning');
+
+let micLateFrameCount = 0;
+let micLastFrameAt = 0;
+let micUsingWorklet = false;
+let micLowSignalStreak = 0;
+
+if (chkMicDsp) {
+  try {
+    chkMicDsp.checked = localStorage.getItem('mishkah_mic_dsp') === 'true';
+  } catch (_) {}
+  chkMicDsp.addEventListener('change', () => {
+    try {
+      localStorage.setItem('mishkah_mic_dsp', chkMicDsp.checked ? 'true' : 'false');
+    } catch (_) {}
+    if (micActive) {
+      stopMicrophone();
+      setTimeout(() => startMicrophone(), 150);
+    }
+  });
+}
+
+function updateMicHealthWarning(reasonText) {
+  if (!micHealthWarningEl) return;
+  if (!micActive) {
+    micHealthWarningEl.style.display = 'none';
+    micHealthWarningEl.textContent = '';
+    return;
+  }
+  if (document.hidden) {
+    micHealthWarningEl.style.display = 'block';
+    micHealthWarningEl.textContent = '⚠ Admin tab is in the background — browser throttling may delay live audio. Keep this tab visible.';
+    return;
+  }
+  if (reasonText) {
+    micHealthWarningEl.style.display = 'block';
+    micHealthWarningEl.textContent = reasonText;
+    return;
+  }
+  micHealthWarningEl.style.display = 'none';
+  micHealthWarningEl.textContent = '';
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (micActive) {
+    updateMicHealthWarning(null);
+  }
+});
+
+function updateMicMeterUi(rms, peak) {
+  if (!micLevelBar) return;
+  const pct = Math.min(100, Math.round(Math.max(rms * 380, peak * 100)));
+  micLevelBar.style.width = `${pct}%`;
+
+  if (peak >= 0.96) {
+    micLowSignalStreak = 0;
+    micLevelBar.style.background = '#ef4444';
+    if (micLevelStatusEl) {
+      micLevelStatusEl.textContent = 'Clipping!';
+      micLevelStatusEl.style.color = '#f87171';
+    }
+    return;
+  }
+  if (rms < 0.004) {
+    micLowSignalStreak++;
+    micLevelBar.style.background = micLowSignalStreak > 25 ? '#f59e0b' : '#475569';
+    if (micLevelStatusEl) {
+      micLevelStatusEl.textContent = micLowSignalStreak > 25 ? 'Too quiet' : 'Listening';
+      micLevelStatusEl.style.color = micLowSignalStreak > 25 ? '#fbbf24' : '#94a3b8';
+    }
+    return;
+  }
+  micLowSignalStreak = 0;
+  micLevelBar.style.background = '#10b981';
+  if (micLevelStatusEl) {
+    micLevelStatusEl.textContent = 'Good level';
+    micLevelStatusEl.style.color = '#34d399';
+  }
+}
+
 async function startMicrophone() {
   try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const dspEnabled = Boolean(chkMicDsp && chkMicDsp.checked);
+    const audioConstraints = {
+      channelCount: 1,
+      echoCancellation: dspEnabled,
+      noiseSuppression: dspEnabled,
+      autoGainControl: dspEnabled
+    };
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+    try {
+      audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    } catch (_) {
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
     if (audioContext.state === 'suspended') {
       try { await audioContext.resume(); } catch (_) {}
     }
@@ -887,65 +981,116 @@ async function startMicrophone() {
     analyser = audioContext.createAnalyser();
     analyser.fftSize = 256;
     source.connect(analyser);
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
-    micInterval = setInterval(() => {
-      analyser.getByteFrequencyData(dataArray);
-      const avg = dataArray.reduce((a, v) => a + v, 0) / dataArray.length;
-      micLevelBar.style.width = `${Math.min(avg * 2.5, 100)}%`;
-    }, 100);
 
-    // Stream raw 16kHz PCM audio over WebSocket for Soniox & real-time audio pipeline
-    try {
-      const bufferSize = 2048;
-      micAudioProcessor = audioContext.createScriptProcessor(bufferSize, 1, 1);
-      source.connect(micAudioProcessor);
-      const muteGain = audioContext.createGain();
-      muteGain.gain.value = 0;
-      micAudioProcessor.connect(muteGain);
-      muteGain.connect(audioContext.destination);
+    micLateFrameCount = 0;
+    micLastFrameAt = 0;
+    micUsingWorklet = false;
+    micLowSignalStreak = 0;
 
-      let clientSilenceFrames = 0;
-      micAudioProcessor.onaudioprocess = (e) => {
-        if (sessionStatus !== 'active' || !currentSessionId || !micActive) return;
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-          if (!ws || ws.readyState === WebSocket.CLOSED) {
-            connectWebSocket(currentSessionId);
-          }
+    let clientSilenceFrames = 0;
+    const handleCapturedFrame = (inputData, inputSampleRate, providedRms, providedPeak) => {
+      if (sessionStatus !== 'active' || !currentSessionId || !micActive) return;
+
+      const now = Date.now();
+      if (micLastFrameAt > 0) {
+        const gapMs = now - micLastFrameAt;
+        if (gapMs > 300) {
+          micLateFrameCount++;
+          updateMicHealthWarning(`⚠ Audio frame gap detected (${gapMs}ms, ${micLateFrameCount} late frames) — avoid sharing this tab/CPU with heavy windows.`);
+        }
+      }
+      micLastFrameAt = now;
+
+      let rms = providedRms;
+      let peak = providedPeak;
+      if (typeof rms !== 'number' || typeof peak !== 'number') {
+        let sum = 0;
+        peak = 0;
+        for (let i = 0; i < inputData.length; i++) {
+          const v = inputData[i];
+          const abs = v < 0 ? -v : v;
+          if (abs > peak) peak = abs;
+          sum += v * v;
+        }
+        rms = Math.sqrt(sum / Math.max(1, inputData.length));
+      }
+      updateMicMeterUi(rms, peak);
+
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        if (!ws || ws.readyState === WebSocket.CLOSED) {
+          connectWebSocket(currentSessionId);
+        }
+        return;
+      }
+
+      // Fast browser-side RMS voice check: if room is dead silent (< 0.001) for > ~5s, suppress frame spam
+      if (rms < 0.001) {
+        clientSilenceFrames++;
+        if (clientSilenceFrames > 48) {
           return;
         }
-        const inputData = e.inputBuffer.getChannelData(0);
+      } else {
+        clientSilenceFrames = 0;
+      }
 
-        // Fast browser-side RMS voice check: if room is dead silent (< 0.001) for > 4 seconds, suppress frame spam
-        let sum = 0;
-        for (let i = 0; i < inputData.length; i++) {
-          sum += inputData[i] * inputData[i];
-        }
-        const rms = Math.sqrt(sum / inputData.length);
-        if (rms < 0.001) {
-          clientSilenceFrames++;
-          if (clientSilenceFrames > 48) {
-            // Suppress streaming empty silence to save bandwidth and prevent idle charges
-            return;
-          }
-        } else {
-          clientSilenceFrames = 0;
-        }
+      const pcm16 = downsampleTo16kPCM(inputData, inputSampleRate || audioContext.sampleRate);
+      if (pcm16 && pcm16.byteLength > 0) {
+        ws.send(pcm16.buffer);
+      }
+    };
 
-        const inputSampleRate = audioContext.sampleRate;
-        const pcm16 = downsampleTo16kPCM(inputData, inputSampleRate);
-        if (pcm16 && pcm16.byteLength > 0) {
-          ws.send(pcm16.buffer);
-        }
-      };
-    } catch (procErr) {
-      console.warn('[Live Mic] Audio processor setup notice:', procErr.message);
+    // Prefer off-main-thread AudioWorklet (~100ms PCM frames); fall back to ScriptProcessor only if unsupported
+    let workletReady = false;
+    if (audioContext.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        await audioContext.audioWorklet.addModule('/pcm-worklet.js');
+        const workletNode = new AudioWorkletNode(audioContext, 'pcm-capture-processor');
+        workletNode.port.onmessage = (ev) => {
+          if (!ev || !ev.data || !ev.data.samples) return;
+          handleCapturedFrame(ev.data.samples, ev.data.sampleRate || audioContext.sampleRate, ev.data.rms, ev.data.peak);
+        };
+        source.connect(workletNode);
+        const muteGain = audioContext.createGain();
+        muteGain.gain.value = 0;
+        workletNode.connect(muteGain);
+        muteGain.connect(audioContext.destination);
+        micAudioProcessor = workletNode;
+        workletReady = true;
+        micUsingWorklet = true;
+      } catch (workletErr) {
+        console.warn('[Live Mic] AudioWorklet unavailable, falling back to ScriptProcessor:', workletErr.message);
+      }
+    }
+
+    if (!workletReady) {
+      try {
+        const bufferSize = 2048;
+        micAudioProcessor = audioContext.createScriptProcessor(bufferSize, 1, 1);
+        source.connect(micAudioProcessor);
+        const muteGain = audioContext.createGain();
+        muteGain.gain.value = 0;
+        micAudioProcessor.connect(muteGain);
+        muteGain.connect(audioContext.destination);
+        micAudioProcessor.onaudioprocess = (e) => {
+          const inputData = e.inputBuffer.getChannelData(0);
+          handleCapturedFrame(inputData, audioContext.sampleRate);
+        };
+      } catch (procErr) {
+        console.warn('[Live Mic] Audio processor setup notice:', procErr.message);
+      }
+    }
+
+    if (micCaptureModeEl) {
+      const rateKhz = Math.round((audioContext.sampleRate || 16000) / 100) / 10;
+      micCaptureModeEl.textContent = `${micUsingWorklet ? 'AudioWorklet' : 'ScriptProc'} · ${rateKhz}kHz · DSP ${dspEnabled ? 'On' : 'Off'}`;
     }
 
     micActive = true;
     btnToggleMic.textContent = '🛑 Stop Live Mic';
     btnToggleMic.className = 'btn btn-danger';
+    updateMicHealthWarning(null);
 
-    // Start periodic publisher mic lease renewals ($0 cost guarantee)
+    // Start periodic publisher mic lease renewals ($0 cost guarantee) + audio health telemetry
     if (publisherLeaseInterval) {
       clearInterval(publisherLeaseInterval);
       publisherLeaseInterval = null;
@@ -954,7 +1099,14 @@ async function startMicrophone() {
       if (!micActive || !currentSessionId || sessionStatus !== 'active') return;
       if (ws && ws.readyState === WebSocket.OPEN) {
         try {
-          ws.send(JSON.stringify({ type: 'PUBLISHER_HEARTBEAT', sessionId: currentSessionId }));
+          ws.send(JSON.stringify({
+            type: 'PUBLISHER_HEARTBEAT',
+            sessionId: currentSessionId,
+            lateFrames: micLateFrameCount,
+            tabHidden: Boolean(document.hidden),
+            sampleRate: audioContext ? audioContext.sampleRate : 16000,
+            usingWorklet: micUsingWorklet
+          }));
         } catch (_) {}
       }
       try {
@@ -1090,8 +1242,34 @@ async function startMicrophone() {
   }
 }
 
+const firKernelCache = new Map();
+
+function getLowPassFirKernel(inputRate, targetRate) {
+  const key = `${inputRate}:${targetRate}`;
+  if (firKernelCache.has(key)) return firKernelCache.get(key);
+  const half = 7; // 15-tap Hamming-windowed sinc anti-aliasing low-pass FIR filter
+  const taps = half * 2 + 1;
+  const fc = Math.min(0.45, (0.45 * targetRate) / inputRate);
+  const kernel = new Float32Array(taps);
+  let sum = 0;
+  for (let i = 0; i < taps; i++) {
+    const k = i - half;
+    const sinc = k === 0 ? (2 * fc) : (Math.sin(2 * Math.PI * fc * k) / (Math.PI * k));
+    const win = 0.54 + 0.46 * Math.cos((Math.PI * k) / half);
+    const val = sinc * win;
+    kernel[i] = val;
+    sum += val;
+  }
+  if (sum !== 0) {
+    for (let i = 0; i < taps; i++) kernel[i] /= sum;
+  }
+  firKernelCache.set(key, kernel);
+  return kernel;
+}
+
 function downsampleTo16kPCM(input, inputRate, targetRate = 16000) {
-  if (inputRate === targetRate) {
+  if (!input || input.length === 0) return new Int16Array(0);
+  if (inputRate === targetRate || !inputRate) {
     const output = new Int16Array(input.length);
     for (let i = 0; i < input.length; i++) {
       const s = Math.max(-1, Math.min(1, input[i]));
@@ -1100,11 +1278,21 @@ function downsampleTo16kPCM(input, inputRate, targetRate = 16000) {
     return output;
   }
   const ratio = inputRate / targetRate;
-  const newLength = Math.round(input.length / ratio);
+  const newLength = Math.max(1, Math.round(input.length / ratio));
   const output = new Int16Array(newLength);
+  const kernel = getLowPassFirKernel(inputRate, targetRate);
+  const half = (kernel.length - 1) >> 1;
+  const lastIdx = input.length - 1;
+
   for (let i = 0; i < newLength; i++) {
-    const srcIndex = Math.min(Math.round(i * ratio), input.length - 1);
-    const s = Math.max(-1, Math.min(1, input[srcIndex]));
+    const center = Math.round(i * ratio);
+    let acc = 0;
+    for (let k = -half; k <= half; k++) {
+      const idx = center + k;
+      const clamped = idx < 0 ? 0 : (idx > lastIdx ? lastIdx : idx);
+      acc += input[clamped] * kernel[k + half];
+    }
+    const s = Math.max(-1, Math.min(1, acc));
     output[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
   }
   return output;
@@ -1162,7 +1350,16 @@ function stopMicrophone() {
     audioContext = null;
   }
   clearInterval(micInterval);
-  micLevelBar.style.width = '0%';
+  if (micLevelBar) {
+    micLevelBar.style.width = '0%';
+    micLevelBar.style.background = '#10b981';
+  }
+  if (micLevelStatusEl) {
+    micLevelStatusEl.textContent = 'Idle';
+    micLevelStatusEl.style.color = '#94a3b8';
+  }
+  if (micCaptureModeEl) micCaptureModeEl.textContent = '';
+  updateMicHealthWarning(null);
   btnToggleMic.textContent = '🎤 Enable Live Mic';
   btnToggleMic.className = 'btn btn-secondary';
 }

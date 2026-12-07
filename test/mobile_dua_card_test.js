@@ -31,7 +31,7 @@ async function run() {
   assert.deepStrictEqual(sonioxService.getSourceLanguageHints('test-bilingual-sess'), []);
   console.log('  PASS: Bilingual ["en", "ar"] hints configured for English Khutbah + Arabic Du\'a');
 
-  // 3. Fast continuous Du'a splitting (with comma/O Allah petition boundaries & kept repetitions)
+  // 3. Full-stop Du'a card splitting (commas stay in one card; full stops create new cards; repetitions preserved)
   const commits = [];
   const listener = (ev) => {
     if (ev.sessionId === 'test-dua-sess') commits.push(ev);
@@ -47,37 +47,52 @@ async function run() {
     liveTr: '',
     stableOr: '',
     liveOr: '',
-    lastFinalLang: null,
+    lastSpokenLang: null,
     emitTimer: null,
+    idleFlushTimer: null,
     ws: null
   };
 
-  // First simulate English sermon speech transitioning directly into Arabic Du'a
+  // First simulate English sermon sentence ending in full stop, followed by 3 full-stop Arabic Du'a sentences (incl. repetition)
   sonioxService.handleSonioxMessage(fakeGate, {
     tokens: [
-      { text: 'Let us now raise our hands in dua', language: 'en', translation_status: 'none', is_final: true },
-      { text: 'اللهم انصر الإسلام وعز المسلمين، اللهم فك أسر بيت المقدس يا رب العالمين، اللهم فك أسر بيت المقدس يا رب العالمين.', language: 'ar', translation_status: 'original', is_final: true },
-      { text: 'O Allah, grant victory to Islam and honour the Muslims, O Allah, liberate Bayt al-Maqdis, O Lord of the worlds, O Allah, liberate Bayt al-Maqdis, O Lord of the worlds.', language: 'en', translation_status: 'translation', is_final: true }
+      { text: 'Let us now raise our hands in dua.', language: 'en', translation_status: 'none', is_final: true },
+      { text: 'اللهم انصر الإسلام وعز المسلمين. اللهم فك أسر بيت المقدس يا رب العالمين. اللهم فك أسر بيت المقدس يا رب العالمين.', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'O Allah, grant victory to Islam and honour the Muslims. O Allah, liberate Bayt al-Maqdis, O Lord of the worlds. O Allah, liberate Bayt al-Maqdis, O Lord of the worlds.', language: 'en', translation_status: 'translation', is_final: true }
     ]
   });
+
+  // Verify comma-only Du'a does NOT prematurely split into multiple cards
+  const commaCommitsBefore = commits.length;
+  sonioxService.handleSonioxMessage(fakeGate, {
+    tokens: [
+      { text: 'ربنا اغفر لي ولوالدي وللمؤمنين، ربنا آتنا في الدنيا حسنة،', language: 'ar', translation_status: 'original', is_final: true },
+      { text: 'Our Lord, forgive me and my parents and the believers, our Lord, give us good in this world,', language: 'en', translation_status: 'translation', is_final: true }
+    ]
+  });
+  assert.strictEqual(commits.length, commaCommitsBefore, 'Commas without full stop must NOT create a new card');
 
   sonioxService.removeListener('commit', listener);
   if (fakeGate.emitTimer) {
     clearTimeout(fakeGate.emitTimer);
     fakeGate.emitTimer = null;
   }
+  if (fakeGate.idleFlushTimer) {
+    clearTimeout(fakeGate.idleFlushTimer);
+    fakeGate.idleFlushTimer = null;
+  }
 
   // Should produce:
-  // Commit 0: English transition sentence ("Let us now raise our hands in dua")
-  // Commit 1: "O Allah, grant victory to Islam and honour the Muslims," (with Arabic 1)
-  // Commit 2: "O Allah, liberate Bayt al-Maqdis, O Lord of the worlds," (with Arabic 2)
+  // Commit 0: English transition sentence ("Let us now raise our hands in dua.")
+  // Commit 1: "O Allah, grant victory to Islam and honour the Muslims." (with Arabic 1)
+  // Commit 2: "O Allah, liberate Bayt al-Maqdis, O Lord of the worlds." (with Arabic 2)
   // Commit 3: "O Allah, liberate Bayt al-Maqdis, O Lord of the worlds." (with Arabic 3, repetition preserved!)
-  assert.strictEqual(commits.length, 4, `Expected 4 separate card commits (1 English + 3 Du'a petitions incl. repetition), got ${commits.length}: ${JSON.stringify(commits.map(c => c.translated))}`);
-  assert.strictEqual(commits[0].translated, 'Let us now raise our hands in dua');
+  assert.strictEqual(commits.length, 4, `Expected 4 separate card commits (1 English + 3 full-stop Du'as incl. repetition), got ${commits.length}: ${JSON.stringify(commits.map(c => c.translated))}`);
+  assert.strictEqual(commits[0].translated, 'Let us now raise our hands in dua.');
   assert(commits[1].translated.includes('grant victory to Islam') && commits[1].arabic.includes('اللهم انصر الإسلام'));
   assert(commits[2].translated.includes('liberate Bayt al-Maqdis') && commits[2].translated.includes('O Lord of the worlds'));
   assert(commits[3].translated.includes('liberate Bayt al-Maqdis') && commits[3].translated.includes('O Lord of the worlds'));
-  console.log('  PASS: Fast continuous Arabic Du\'a split card-by-card with repetitions & aligned Arabic preserved');
+  console.log('  PASS: Full-stop Arabic Du\'a split card-by-card with commas kept together, repetitions & aligned Arabic preserved');
 
   // 4. SessionManager sends originalFull & originalChunk to mobile attendees
   const sm = new SessionManager();
