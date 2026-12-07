@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>Live Khutbah TV Display — Mishkah AI</title>
   <link rel="icon" type="image/png" href="/favicon.png" />
   <link rel="shortcut icon" href="/favicon.ico" />
@@ -262,12 +265,90 @@
       font-size: 0.9rem;
     }
 
-    /* ─── SCREEN MODE: TRANSLATION ONLY (Option 2) ─── */
+    /* ─── MAIN STAGE: 2 SPLIT COLUMNS (Smart TV Absolute-Positioned — Zero Flexbox Collapse Risk) ─── */
+    #stage {
+      position: fixed;
+      top: 72px; bottom: 0; left: 0; right: 0;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    .split-col {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 50%;
+      max-width: 50%;
+      min-width: 0;
+      height: 100%;
+      display: block;
+      display: -webkit-box;
+      display: -webkit-flex;
+      display: flex;
+      -webkit-box-orient: vertical;
+      -webkit-flex-direction: column;
+      flex-direction: column;
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    .split-col::-webkit-scrollbar {
+      display: none;
+    }
+
+    /* Left Side: Arabic — keep column container LTR for Tizen/WebKit safety; apply RTL on inner #arabic-feed & .para-item */
+    #arabic-col {
+      left: 0;
+      right: auto;
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+      border-right: 1px solid var(--divider);
+      direction: ltr;
+      padding: 2rem 3rem 13rem;
+      background: radial-gradient(circle at 10% 90%, rgba(16, 185, 129, 0.03) 0%, transparent 60%);
+    }
+    #arabic-feed {
+      direction: rtl;
+    }
+
+    /* Right Side: Translation — Protected with 13rem (~208px) bottom clearance so text NEVER collides with QR code */
+    #trans-col {
+      left: 50%;
+      right: 0;
+      direction: ltr;
+      padding: 2rem 3rem 13rem;
+      background: radial-gradient(circle at 90% 90%, rgba(59, 130, 246, 0.02) 0%, transparent 60%);
+    }
+
+    /* ─── SCREEN MODE: SPLIT vs TRANSLATION ONLY (Ordered after base .split-col for clean cascade) ─── */
+    body.screen-mode-split #arabic-col {
+      display: block;
+      display: -webkit-box;
+      display: -webkit-flex;
+      display: flex;
+      left: 0;
+      right: auto;
+      width: 50%;
+      max-width: 50%;
+    }
+    body.screen-mode-split #trans-col {
+      display: block;
+      display: -webkit-box;
+      display: -webkit-flex;
+      display: flex;
+      left: 50%;
+      right: 0;
+      width: 50%;
+      max-width: 50%;
+    }
+
     body.screen-mode-trans-only #arabic-col {
       display: none !important;
     }
     body.screen-mode-trans-only #trans-col {
-      flex: 1 1 100%;
+      left: 0;
+      right: 0;
+      width: 100%;
       max-width: 100%;
       border: none !important;
       padding: 2.5rem 5rem 13rem;
@@ -300,6 +381,7 @@
         right: auto;
         width: 64%;
         max-width: 64%;
+        border-right: 1px solid rgba(255, 255, 255, 0.08);
         border-right: 1px solid var(--divider);
       }
       body:not(.screen-mode-trans-only).tv-align-right #stage {
@@ -307,6 +389,7 @@
         right: 0;
         width: 64%;
         max-width: 64%;
+        border-left: 1px solid rgba(255, 255, 255, 0.08);
         border-left: 1px solid var(--divider);
       }
       body:not(.screen-mode-trans-only).tv-align-left #arabic-col,
@@ -318,13 +401,19 @@
 
       /* Translation-Only positioning: left / center / right stage region */
       body.screen-mode-trans-only.tv-align-center #stage {
-        justify-content: center;
+        left: 0;
+        right: 0;
+        width: 100%;
       }
       body.screen-mode-trans-only.tv-align-left #stage {
-        justify-content: flex-start;
+        left: 0;
+        right: 0;
+        width: 100%;
       }
       body.screen-mode-trans-only.tv-align-left #trans-col {
-        flex: 0 0 62%;
+        left: 0;
+        right: auto;
+        width: 62%;
         max-width: 62%;
         padding: 2.5rem 3.5rem 13rem;
       }
@@ -334,10 +423,14 @@
         margin-right: auto;
       }
       body.screen-mode-trans-only.tv-align-right #stage {
-        justify-content: flex-end;
+        left: 0;
+        right: 0;
+        width: 100%;
       }
       body.screen-mode-trans-only.tv-align-right #trans-col {
-        flex: 0 0 62%;
+        left: auto;
+        right: 0;
+        width: 62%;
         max-width: 62%;
         padding: 2.5rem 3.5rem 13rem;
       }
@@ -348,46 +441,14 @@
       }
     }
 
-    /* ─── MAIN STAGE: 2 SPLIT COLUMNS ─── */
-    #stage {
-      position: fixed;
-      top: 72px; bottom: 0; left: 0; right: 0;
-      display: flex;
-    }
-
-    .split-col {
-      flex: 1;
-      height: 100%;
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      overflow-y: auto;
-      overflow-x: hidden;
-      scrollbar-width: none;
-      -ms-overflow-style: none;
-    }
-    .split-col::-webkit-scrollbar {
-      display: none;
-    }
-
-    /* Left Side: Arabic — 13rem bottom clearance to match translation column exactly */
-    #arabic-col {
-      border-right: 1px solid var(--divider);
-      direction: rtl;
-      padding: 2rem 3rem 13rem;
-      background: radial-gradient(circle at 10% 90%, rgba(16, 185, 129, 0.03) 0%, transparent 60%);
-    }
-
-    /* Right Side: Translation — Protected with 13rem (~208px) bottom clearance so text NEVER collides with QR code */
-    #trans-col {
-      direction: ltr;
-      padding: 2rem 3rem 13rem;
-      background: radial-gradient(circle at 90% 90%, rgba(59, 130, 246, 0.02) 0%, transparent 60%);
-    }
 
     /* Content Scrolling Feed */
     .feed-container {
+      display: -webkit-box;
+      display: -webkit-flex;
       display: flex;
+      -webkit-box-orient: vertical;
+      -webkit-flex-direction: column;
       flex-direction: column;
       gap: calc(1.15rem * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
       width: 100%;
@@ -640,8 +701,57 @@
       color: #fff;
       border-color: rgba(255, 255, 255, 0.38);
     }
+
+    /* Smart TV 2x-DPR / compact CSS viewports (e.g. Samsung Tizen 960x540, 4K 3x-DPR 640x360) */
+    @media (max-width: 1024px) {
+      #arabic-col,
+      #trans-col {
+        padding: 1.25rem 1.5rem 10.5rem;
+      }
+      body.screen-mode-trans-only #trans-col {
+        padding: 1.5rem 2.5rem 10.5rem;
+      }
+      #qr-widget {
+        width: 96px;
+        bottom: 0.75rem;
+        right: 1rem;
+        padding: 0.35rem 0.4rem 0.3rem;
+      }
+      #qr-img {
+        width: 72px;
+        height: 72px;
+      }
+      .qr-caption {
+        font-size: 0.52rem;
+        margin-top: 0.3rem;
+      }
+    }
+    @media (max-width: 720px) {
+      #arabic-col,
+      #trans-col {
+        padding: 1rem 1rem 8rem;
+      }
+      body.screen-mode-trans-only #trans-col {
+        padding: 1.25rem 1.75rem 8rem;
+      }
+      #qr-widget {
+        width: 78px;
+        bottom: 0.5rem;
+        right: 0.75rem;
+        padding: 0.3rem 0.35rem 0.25rem;
+      }
+      #qr-img {
+        width: 58px;
+        height: 58px;
+      }
+      .qr-caption {
+        font-size: 0.45rem;
+        margin-top: 0.2rem;
+      }
+    }
   </style>
-<body style="background:#030711; color:#ffffff; height:100%; margin:0; padding:0; overflow:hidden;">
+</head>
+<body class="screen-mode-split tv-align-center" style="background:#030711; color:#ffffff; height:100%; margin:0; padding:0; overflow:hidden;">
 
   <!-- Visual TV Error Display -->
   <div id="boot-err" style="display:none; position:fixed; left:20px; right:20px; bottom:20px; padding:16px 20px; background:#7f1d1d; color:#fff; font:14px monospace; white-space:pre-wrap; z-index:9999; border-radius:8px; box-shadow:0 4px 20px rgba(0,0,0,0.7);">
@@ -709,6 +819,6 @@
     <div id="ayah-trans"></div>
   </div>
 
-  <script src="display.js"></script>
+  <script src="display.js?v=20261207-tv2"></script>
 </body>
 </html>

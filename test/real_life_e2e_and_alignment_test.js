@@ -138,10 +138,13 @@ function runDisplayJsInVm(displayJsCode) {
       getPropertyValue(k) { return cssVars[k] || ''; }
     }
   };
+  const stageEl = mkId('stage', 'main');
   const arabicCol = mkId('arabic-col', 'div');
   const transCol = mkId('trans-col', 'div');
   const arabicFeed = mkId('arabic-feed', 'div');
   const transFeed = mkId('trans-feed', 'div');
+  stageEl.appendChild(arabicCol);
+  stageEl.appendChild(transCol);
   arabicCol.appendChild(arabicFeed);
   transCol.appendChild(transFeed);
   mkId('stage-status-text', 'span');
@@ -170,7 +173,7 @@ function runDisplayJsInVm(displayJsCode) {
     },
     addEventListener() {},
     __cssVars: cssVars,
-    __els: { bodyEl, arabicCol, transCol, arabicFeed, transFeed }
+    __els: { bodyEl, stageEl, arabicCol, transCol, arabicFeed, transFeed }
   };
 
   const ctx = {
@@ -224,12 +227,16 @@ async function run() {
   assert(displayHtml.includes('body:not(.screen-mode-trans-only).tv-align-right #stage'), 'display.html missing split right stage rule');
   assert(displayHtml.includes('body.screen-mode-trans-only.tv-align-left #trans-col'), 'display.html missing trans-only left rule');
   assert(displayHtml.includes('body.screen-mode-trans-only.tv-align-right #trans-col'), 'display.html missing trans-only right rule');
-  console.log('  PASS: Admin & Display alignment UI/CSS markup present');
+  assert(displayHtml.includes('</head>'), 'display.html must properly close </head> for Smart TV HTML parsers');
+  assert(displayHtml.includes('position: absolute;') && displayHtml.includes('width: 50%;') && displayHtml.includes('left: 50%;') && displayHtml.includes('min-width: 0;'), 'display.html must use flexbox-independent absolute 50%/50% split columns for Smart TV browsers');
+  assert(displayHtml.includes('-webkit-flex'), 'display.html must include -webkit-flex prefixes for legacy Smart TV browsers');
+  assert(displayHtml.includes('src="display.js?v='), 'display.html must cache-bust display.js for Smart TV browsers');
+  console.log('  PASS: Admin & Display alignment + Smart TV CSS/HTML markup present');
 
   // 3. VM test of display.js alignment & automatic scaling in both screen modes
   const { windowMock } = runDisplayJsInVm(displayJs);
   const api = windowMock.__tvDisplayTest;
-  const { bodyEl, arabicCol, transCol, transFeed } = windowMock.__els;
+  const { bodyEl, stageEl, arabicCol, transCol, arabicFeed, transFeed } = windowMock.__els;
 
   // Stream a sentence first so we test dynamic re-alignment on existing paragraphs too
   api.handleIncomingSpeech({
@@ -284,7 +291,24 @@ async function run() {
   assert.strictEqual(api.computeAutoLayoutScale(), 1.08);
   assert.strictEqual(windowMock.__cssVars['--tv-layout-scale'], '1.08');
   assert.strictEqual(transFeed.children[0].style.textAlign, 'center');
-  console.log('  PASS: display.js auto-scaling & left/center/right alignment verified in both modes');
+  assert.strictEqual(arabicCol.style.display, 'none', 'Translation-only mode must explicitly hide #arabic-col inline');
+  assert.strictEqual(transCol.style.width, '100%', 'Translation-only center mode must explicitly size #trans-col to 100%');
+  assert.strictEqual(transCol.style.left, '0', 'Translation-only center mode must anchor #trans-col at left:0');
+
+  // Switch back to Split Screen -> MUST restore explicit inline 50% | 50% absolute Smart TV layout & LTR container + RTL feed
+  api.applyScreenMode('split');
+  assert(bodyEl.className.includes('screen-mode-split') && !bodyEl.className.includes('screen-mode-trans-only'));
+  assert.strictEqual(arabicCol.style.display, 'flex', 'Split mode must explicitly restore #arabic-col display inline');
+  assert.strictEqual(arabicCol.style.position, 'absolute', 'Split mode must position #arabic-col absolutely');
+  assert.strictEqual(arabicCol.style.left, '0', 'Split mode must anchor #arabic-col at left:0');
+  assert.strictEqual(arabicCol.style.width, '50%', 'Split mode must explicitly set #arabic-col width:50%');
+  assert.strictEqual(transCol.style.position, 'absolute', 'Split mode must position #trans-col absolutely');
+  assert.strictEqual(transCol.style.left, '50%', 'Split mode must anchor #trans-col at left:50%');
+  assert.strictEqual(transCol.style.width, '50%', 'Split mode must explicitly set #trans-col width:50%');
+  assert.strictEqual(arabicCol.style.direction, 'ltr', '#arabic-col column container must stay direction:ltr for Tizen/WebKit stability');
+  assert.strictEqual(arabicFeed.style.direction, 'rtl', '#arabic-feed inner container must hold direction:rtl');
+  assert.strictEqual(stageEl.style.width, '100%');
+  console.log('  PASS: display.js auto-scaling, alignment, & Smart TV inline split/trans-only enforcement verified');
 
   // 4. Real-life Soniox multi-frame simulation (interleaved English sermon -> Arabic original -> EN translation)
   const interleavedCommits = [];

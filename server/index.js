@@ -26,6 +26,23 @@ const wss = new WebSocketServer({ server, perMessageDeflate: false });
 // Middleware
 app.use(cors());
 app.use(express.json());
+
+// Prevent aggressive Smart TV browsers (Samsung Tizen, LG webOS) from serving stale HTML/JS/API responses
+app.use((req, res, next) => {
+  if (
+    req.path.startsWith('/api/') ||
+    req.path === '/tv' ||
+    req.path === '/display' ||
+    req.path.endsWith('.html') ||
+    req.path.endsWith('.js')
+  ) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+  }
+  next();
+});
+
 app.use(express.static(path.join(__dirname, '../public')));
 
 // Smart TV friendly vanity routes

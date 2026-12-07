@@ -79,7 +79,19 @@
     var headers = (options && options.headers) ? options.headers : {};
     var data = (options && options.body) ? options.body : null;
 
-    xhr.open(method, url, true);
+    var finalUrl = url;
+    if (method === 'GET') {
+      var sep = finalUrl.indexOf('?') === -1 ? '?' : '&';
+      finalUrl = finalUrl + sep + '_t=' + (new Date()).getTime();
+    }
+
+    xhr.open(method, finalUrl, true);
+    if (method === 'GET') {
+      try {
+        xhr.setRequestHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        xhr.setRequestHeader('Pragma', 'no-cache');
+      } catch (_) {}
+    }
 
     for (var headerKey in headers) {
       if (Object.prototype.hasOwnProperty.call(headers, headerKey)) {
@@ -171,6 +183,7 @@
   // ─── STATE VARIABLES ───
   var querySessionId = getQueryParam('session');
   var sessionId = querySessionId || null;
+  var wasAutoDiscoverMode = !querySessionId;
   var isAutoDiscovering = !querySessionId;
   var autoDiscoverInterval = null;
 
@@ -187,6 +200,7 @@
   var isTvQrVisible = true;
 
   var ws = null;
+  var wsBoundSessionId = null;
   var lastWsMessageTime = 0;
   var feedSyncInterval = null;
   var tvHeartbeatInterval = null;
@@ -239,18 +253,14 @@
     } catch (_) {}
   }
 
+  // Always boot into Split Screen by default unless URL explicitly requests a mode;
+  // server session tvScreenMode (via GET /api/session, WS JOINED_SUCCESS, TV_SETTINGS_UPDATE, and feed sync)
+  // is the single source of truth so stale Smart TV localStorage can never lock a TV into translation-only.
   var urlMode = getQueryParam('mode');
   if (urlMode === 'translation-only' || urlMode === 'trans-only' || urlMode === 'single') {
     screenMode = 'translation-only';
-  } else if (urlMode === 'split' || urlMode === 'dual') {
-    screenMode = 'split';
   } else {
-    try {
-      var savedMode = localStorage.getItem('mishkah_tv_screen_mode') || localStorage.getItem('mosq_tv_screen_mode');
-      if (savedMode === 'translation-only' || savedMode === 'split') {
-        screenMode = savedMode;
-      }
-    } catch (_) {}
+    screenMode = 'split';
   }
 
   var urlAlign = getQueryParam('align');
@@ -274,6 +284,7 @@
   var sourceLangSelect = null;
   var targetLangSelect = null;
   var screenModeSelect = null;
+  var stageEl = null;
   var arabicCol = null;
   var arabicFeed = null;
   var transCol = null;
@@ -291,6 +302,7 @@
     sourceLangSelect = document.getElementById('source-lang-select');
     targetLangSelect = document.getElementById('target-lang-select');
     screenModeSelect = document.getElementById('screen-mode-select');
+    stageEl = document.getElementById('stage');
     arabicCol = document.getElementById('arabic-col');
     arabicFeed = document.getElementById('arabic-feed');
     transCol = document.getElementById('trans-col');
@@ -348,6 +360,108 @@
     }
   }
 
+  function setVisibleColumnDisplay(el) {
+    if (!el || !el.style) return;
+    // Progressive display assignment: works on legacy browsers (block), older WebKit TVs (-webkit-flex), and modern TVs (flex)
+    el.style.display = 'block';
+    el.style.display = '-webkit-box';
+    el.style.display = '-webkit-flex';
+    el.style.display = 'flex';
+  }
+
+  function applyStageLayoutStyles() {
+    var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
+    var align = getEffectiveTextAlign();
+    var isWide = vw >= 900;
+
+    if (stageEl && stageEl.style) {
+      stageEl.style.borderLeft = '';
+      stageEl.style.borderRight = '';
+    }
+
+    if (screenMode === 'translation-only') {
+      if (arabicCol && arabicCol.style) {
+        arabicCol.style.display = 'none';
+      }
+      if (stageEl && stageEl.style) {
+        stageEl.style.left = '0';
+        stageEl.style.right = '0';
+        stageEl.style.width = '100%';
+        stageEl.style.maxWidth = '100%';
+      }
+      if (transCol && transCol.style) {
+        setVisibleColumnDisplay(transCol);
+        transCol.style.visibility = 'visible';
+        transCol.style.position = 'absolute';
+        transCol.style.top = '0';
+        transCol.style.bottom = '0';
+        transCol.style.minWidth = '0';
+        if (isWide && align === 'left') {
+          transCol.style.left = '0';
+          transCol.style.right = 'auto';
+          transCol.style.width = '62%';
+          transCol.style.maxWidth = '62%';
+        } else if (isWide && align === 'right') {
+          transCol.style.left = 'auto';
+          transCol.style.right = '0';
+          transCol.style.width = '62%';
+          transCol.style.maxWidth = '62%';
+        } else {
+          transCol.style.left = '0';
+          transCol.style.right = '0';
+          transCol.style.width = '100%';
+          transCol.style.maxWidth = '100%';
+        }
+      }
+    } else {
+      if (stageEl && stageEl.style) {
+        if (isWide && align === 'left') {
+          stageEl.style.left = '0';
+          stageEl.style.right = 'auto';
+          stageEl.style.width = '64%';
+          stageEl.style.maxWidth = '64%';
+          stageEl.style.borderRight = '1px solid rgba(255, 255, 255, 0.08)';
+        } else if (isWide && align === 'right') {
+          stageEl.style.left = 'auto';
+          stageEl.style.right = '0';
+          stageEl.style.width = '64%';
+          stageEl.style.maxWidth = '64%';
+          stageEl.style.borderLeft = '1px solid rgba(255, 255, 255, 0.08)';
+        } else {
+          stageEl.style.left = '0';
+          stageEl.style.right = '0';
+          stageEl.style.width = '100%';
+          stageEl.style.maxWidth = '100%';
+        }
+      }
+      if (arabicCol && arabicCol.style) {
+        setVisibleColumnDisplay(arabicCol);
+        arabicCol.style.visibility = 'visible';
+        arabicCol.style.position = 'absolute';
+        arabicCol.style.top = '0';
+        arabicCol.style.bottom = '0';
+        arabicCol.style.left = '0';
+        arabicCol.style.right = 'auto';
+        arabicCol.style.width = '50%';
+        arabicCol.style.maxWidth = '50%';
+        arabicCol.style.minWidth = '0';
+        arabicCol.style.borderRight = '1px solid rgba(255, 255, 255, 0.08)';
+      }
+      if (transCol && transCol.style) {
+        setVisibleColumnDisplay(transCol);
+        transCol.style.visibility = 'visible';
+        transCol.style.position = 'absolute';
+        transCol.style.top = '0';
+        transCol.style.bottom = '0';
+        transCol.style.left = '50%';
+        transCol.style.right = '0';
+        transCol.style.width = '50%';
+        transCol.style.maxWidth = '50%';
+        transCol.style.minWidth = '0';
+      }
+    }
+  }
+
   function applyTextAlign(align) {
     tvTextAlign = normalizeTvTextAlign(align);
     if (document.body) {
@@ -358,6 +472,7 @@
     updateSourceColumnStyling();
     updateTargetColumnStyling();
     refreshExistingParagraphAlignments();
+    applyStageLayoutStyles();
     updateAutoLayoutScale();
     try {
       localStorage.setItem('mishkah_tv_text_align', tvTextAlign);
@@ -367,18 +482,22 @@
   function applyScreenMode(mode) {
     screenMode = (mode === 'translation-only') ? 'translation-only' : 'split';
     if (document.body) {
-      if (screenMode === 'translation-only') {
-        if (document.body.className.indexOf('screen-mode-trans-only') === -1) {
-          document.body.className = (document.body.className + ' screen-mode-trans-only').replace(/\s+/g, ' ');
-        }
-      } else {
-        document.body.className = document.body.className.replace(/\bscreen-mode-trans-only\b/g, '').replace(/\s+/g, ' ');
-      }
+      var cleaned = document.body.className
+        .replace(/\bscreen-mode-trans-only\b/g, '')
+        .replace(/\bscreen-mode-split\b/g, '')
+        .replace(/\s+/g, ' ')
+        .replace(/^\s+|\s+$/g, '');
+      var modeClass = (screenMode === 'translation-only') ? 'screen-mode-trans-only' : 'screen-mode-split';
+      document.body.className = (cleaned ? cleaned + ' ' : '') + modeClass;
     }
+    applyStageLayoutStyles();
     if (screenModeSelect && screenModeSelect.value !== screenMode) {
       screenModeSelect.value = screenMode;
     }
     updateAutoLayoutScale();
+    if (screenMode === 'split') {
+      scrollFeedsToBottom();
+    }
     try {
       localStorage.setItem('mishkah_tv_screen_mode', screenMode);
     } catch (_) {}
@@ -625,9 +744,13 @@
 
   function updateSourceColumnStyling() {
     if (!arabicCol) return;
-    var isRtl = sourceLang === 'ar' || sourceLang === 'ur';
-    arabicCol.style.direction = isRtl ? 'rtl' : (sourceLang === 'auto' ? 'auto' : 'ltr');
+    var isRtl = sourceLang === 'ar' || sourceLang === 'ur' || sourceLang === 'auto';
+    // Keep flex column container LTR for Samsung Tizen / WebKit stability; apply RTL on inner feed
+    arabicCol.style.direction = 'ltr';
     arabicCol.style.textAlign = getEffectiveTextAlign();
+    if (arabicFeed && arabicFeed.style) {
+      arabicFeed.style.direction = isRtl ? 'rtl' : 'ltr';
+    }
 
     if (document.body && document.body.className.indexOf('session-active') !== -1) {
       var ph = arabicFeed ? arabicFeed.querySelector('.idle-placeholder') : null;
@@ -1339,13 +1462,22 @@
 
   function connectWebSocket() {
     try {
+      var sidParam = sessionId || 'current';
       if (ws && (ws.readyState === 1 || ws.readyState === 0)) {
-        return;
+        // If sessionId changed (e.g. auto-discovery switched to a newly started live session), re-bind WS immediately
+        if (wsBoundSessionId === sidParam) {
+          return;
+        }
+        try {
+          ws.onclose = null;
+          ws.close();
+        } catch (_) {}
+        ws = null;
       }
       var protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      var sidParam = sessionId || 'current';
       var wsUrl = protocol + '//' + window.location.host + '/ws?session=' + encodeURIComponent(sidParam) + '&role=tv&lang=' + encodeURIComponent(targetLang);
 
+      wsBoundSessionId = sidParam;
       ws = new window.WebSocket(wsUrl);
 
       ws.onopen = function () {
@@ -1399,7 +1531,7 @@
               updateTargetColumnStyling();
               initQRCode();
             }
-            if (data.session.tvScreenMode && !getQueryParam('mode')) {
+            if (data.session.tvScreenMode) {
               applyScreenMode(data.session.tvScreenMode);
             }
             if (data.session.tvTextAlign && !getQueryParam('align')) {
@@ -1456,6 +1588,13 @@
               stageStatusBanner.style.display = 'block';
               stageStatusBanner.style.background = 'rgba(239, 68, 68, 0.25)';
               stageStatusBanner.style.color = '#fca5a5';
+            }
+            if (wasAutoDiscoverMode) {
+              sessionId = null;
+              isAutoDiscovering = true;
+              if (!autoDiscoverInterval) {
+                autoDiscoverInterval = setInterval(pollActiveSessionAutoDiscovery, 3000);
+              }
             }
           }
           if (data.type === 'SESSION_HISTORY_BACKFILL') {
@@ -1521,11 +1660,26 @@
         if (data.status) {
           updateTVStatusUI(data.status, data.mosqueName);
         }
-        if (data.tvScreenMode && !getQueryParam('mode')) {
-          applyScreenMode(data.tvScreenMode);
+        if (data.tvScreenMode) {
+          var expectedMode = (data.tvScreenMode === 'translation-only') ? 'translation-only' : 'split';
+          var domDrifted = arabicCol && arabicCol.style && (
+            (expectedMode === 'split' && arabicCol.style.display === 'none') ||
+            (expectedMode === 'translation-only' && arabicCol.style.display !== 'none')
+          );
+          if (expectedMode !== screenMode || domDrifted) {
+            applyScreenMode(expectedMode);
+          }
         }
         if (data.tvTextAlign && !getQueryParam('align')) {
-          applyTextAlign(data.tvTextAlign);
+          if (normalizeTvTextAlign(data.tvTextAlign) !== tvTextAlign) {
+            applyTextAlign(data.tvTextAlign);
+          }
+        }
+        if (wasAutoDiscoverMode && data.status === 'ended') {
+          isAutoDiscovering = true;
+          if (!autoDiscoverInterval) {
+            autoDiscoverInterval = setInterval(pollActiveSessionAutoDiscovery, 3000);
+          }
         }
         if (data.tvLanguage && safeIncludes(VALID_LANGS, data.tvLanguage) && !getQueryParam('lang')) {
           if (targetLang !== data.tvLanguage) {
@@ -1647,7 +1801,7 @@
         if (data.tvFontSize) applyTvFontSize(data.tvFontSize, data.tvCapacity, false);
         if (data.tvAudioEnabled !== undefined) setTvAudioState(data.tvAudioEnabled);
         if (data.tvShowQr !== undefined) setTvQrVisibility(data.tvShowQr);
-        if (data.tvScreenMode && !getQueryParam('mode')) applyScreenMode(data.tvScreenMode);
+        if (data.tvScreenMode) applyScreenMode(data.tvScreenMode);
         if (data.tvTextAlign && !getQueryParam('align')) applyTextAlign(data.tvTextAlign);
 
         if (data.sourceLanguage) {
@@ -1678,7 +1832,8 @@
               if (item.seq > lastSeqReceived) lastSeqReceived = item.seq;
             }
             var transObj = item.translations || (typeof item.translated === 'string' ? { en: item.translated } : item.translated);
-            appendToFeed(item.arabic, transObj, false);
+            var itemSeqKey = item.seq ? ('seq_' + item.seq) : null;
+            appendToFeed(item.arabic, transObj, false, itemSeqKey);
           }
         }
 
@@ -1781,7 +1936,10 @@
     }
 
     if (typeof window !== 'undefined' && window.addEventListener) {
-      window.addEventListener('resize', updateAutoLayoutScale);
+      window.addEventListener('resize', function () {
+        applyStageLayoutStyles();
+        updateAutoLayoutScale();
+      });
     }
   }
 
