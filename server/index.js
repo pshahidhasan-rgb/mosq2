@@ -4,6 +4,7 @@
  */
 
 require('dotenv').config();
+const crypto = require('crypto');
 const http = require('http');
 const path = require('path');
 const express = require('express');
@@ -16,6 +17,7 @@ const { STTService } = require('./services/sttService');
 const { TranslationService, hasArabicScript, isRawArabicLeak } = require('./services/translationService');
 const { TTSService } = require('./services/ttsService');
 const { QuranAIDetector } = require('./services/quranAiDetector');
+const authService = require('./services/authService');
 
 const PORT = process.env.PORT || 3000;
 const app = express();
@@ -26,6 +28,7 @@ const wss = new WebSocketServer({ server, perMessageDeflate: false });
 // Middleware
 app.use(cors());
 app.use(express.json());
+app.use(express.text({ type: 'text/plain', limit: '64kb' }));
 
 // Prevent aggressive Smart TV browsers (Samsung Tizen, LG webOS) from serving stale HTML/JS/API responses
 app.use((req, res, next) => {
@@ -290,8 +293,13 @@ if (sonioxService.isConfigured()) {
 // Dynamic session tracking & lifecycle handlers
 sessionManager.on('session_started', ({ sessionId }) => {
   if (sessionId) {
-    activeLiveSessionId = sessionId;
-    console.log(`[Lifecycle] Session "${sessionId}" started — dynamic active live session set to "${sessionId}".`);
+    const sess = sessionManager.getSession(sessionId);
+    if (sess && !sess.isTemporary) {
+      activeLiveSessionId = sessionId;
+      console.log(`[Lifecycle] Session "${sessionId}" started — dynamic active live session set to "${sessionId}".`);
+    } else if (sess && sess.isTemporary) {
+      console.log(`[Trial] Temporary session "${sessionId}" started (isolated from mosque auto-discovery).`);
+    }
   }
 });
 
@@ -684,19 +692,128 @@ sessionManager.on('language_activated', ({ sessionId, language }) => {
 });
 
 
-// Admin / Imam Authentication System
-const ADMIN_PIN = process.env.ADMIN_PIN || 'mosq2026';
+// ---------------------------------------------------------------------------
+// Authentication Middleware & Ephemeral Trial Session Lifecycle Manager
+// ---------------------------------------------------------------------------
+const TRIAL_DISCONNECT_GRACE_MS = parseInt(process.env.TRIAL_DISCONNECT_GRACE_MS || '8000', 10);
+const TRIAL_IDLE_TTL_MS = parseInt(process.env.TRIAL_IDLE_TTL_MS || '60000', 10);
+const TRIAL_MAX_AGE_MS = authService.TRIAL_TOKEN_TTL_MS;
+const trialDisconnectTimers = new Map();
 
+function cancelTrialDisconnectCleanup(sessionId) {
+  if (!sessionId) return;
+  const timer = trialDisconnectTimers.get(sessionId);
+  if (timer) {
+    clearTimeout(timer);
+    trialDisconnectTimers.delete(sessionId);
+  }
+}
+
+function destroyTrialSession(sessionId, reason = 'closed') {
+  if (!sessionId) return false;
+  cancelTrialDisconnectCleanup(sessionId);
+  const sess = sessionManager.getSession(sessionId);
+  if (!sess || !sess.isTemporary) return false;
+  const actualId = sess.id;
+  sessionManager.setPublisherState(actualId, false);
+  if (sonioxService.isConfigured()) {
+    sonioxService.closeSessionGates(actualId);
+  }
+  sttService.stopSimulation();
+  const deleted = sessionManager.deleteSession(actualId);
+  if (deleted) {
+    console.log(`[Trial] Temporary session "${actualId}" removed (${reason}).`);
+  }
+  return deleted;
+}
+
+function scheduleTrialDisconnectCleanup(sessionId) {
+  if (!sessionId) return;
+  const sess = sessionManager.getSession(sessionId);
+  if (!sess || !sess.isTemporary) return;
+  const actualId = sess.id;
+  cancelTrialDisconnectCleanup(actualId);
+  const timer = setTimeout(() => {
+    trialDisconnectTimers.delete(actualId);
+    if (!sessionManager.hasActiveAdminSubscriber(actualId)) {
+      destroyTrialSession(actualId, 'tab-disconnected');
+    }
+  }, TRIAL_DISCONNECT_GRACE_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  trialDisconnectTimers.set(actualId, timer);
+}
+
+// Background safety sweep for orphaned or expired temporary trial sessions
+const trialSweepInterval = setInterval(() => {
+  const now = Date.now();
+  for (const [id, sess] of Array.from(sessionManager.sessions.entries())) {
+    if (!sess.isTemporary) continue;
+    const createdMs = sess.createdAt ? new Date(sess.createdAt).getTime() : now;
+    const lastSeen = sess.trialLastSeenAt || createdMs;
+    const hasAdmin = sessionManager.hasActiveAdminSubscriber(id);
+    if ((now - createdMs) > TRIAL_MAX_AGE_MS) {
+      destroyTrialSession(id, 'max-age-expired');
+    } else if (!hasAdmin && (now - lastSeen) > TRIAL_IDLE_TTL_MS) {
+      destroyTrialSession(id, 'idle-ttl-expired');
+    }
+  }
+}, 15000);
+if (typeof trialSweepInterval.unref === 'function') trialSweepInterval.unref();
+
+function parseBeaconToken(req) {
+  const direct = authService.extractTokenFromRequest(req);
+  if (direct) return direct;
+  if (typeof req.body === 'string' && req.body.trim()) {
+    try {
+      const parsed = JSON.parse(req.body);
+      if (parsed && typeof parsed.token === 'string') return parsed.token.trim();
+    } catch (_) {}
+  }
+  return null;
+}
+
+function requireAdmin(req, res, next) {
+  const auth = authService.authenticateRequest(req);
+  if (!auth) {
+    return res.status(401).json({ success: false, error: 'Authentication required' });
+  }
+  if (auth.role !== 'admin') {
+    return res.status(403).json({ success: false, error: 'Full admin authentication required' });
+  }
+  req.auth = auth;
+  next();
+}
+
+function requireSessionOwnerOrAdmin(req, res, next) {
+  const token = parseBeaconToken(req);
+  const auth = authService.verifyToken(token);
+  if (!auth) {
+    return res.status(401).json({ success: false, error: 'Authentication required' });
+  }
+  const canonicalId = sessionManager.getCanonicalId(req.params.id);
+  if (!authService.canControlSession(auth, req.params.id, canonicalId)) {
+    return res.status(403).json({ success: false, error: 'Not authorized to control this session' });
+  }
+  if (auth.role === 'trial') {
+    sessionManager.touchTrialSession(canonicalId);
+    cancelTrialDisconnectCleanup(canonicalId);
+  }
+  req.auth = auth;
+  next();
+}
+
+// Admin / Imam Authentication System
 app.post('/api/auth/login', (req, res) => {
-  const { pin } = req.body;
-  if (!pin) {
+  const { pin } = req.body || {};
+  if (!pin || typeof pin !== 'string' || !pin.trim()) {
     return res.status(400).json({ success: false, error: 'Passcode required' });
   }
 
-  if (pin.trim() === ADMIN_PIN || pin.trim() === 'mosq2026' || pin.trim() === '1234') {
-    const token = Buffer.from(`admin:${Date.now()}:${ADMIN_PIN}`).toString('base64');
+  if (authService.verifyAdminPin(pin)) {
+    const token = authService.issueAdminToken();
     return res.json({
       success: true,
+      role: 'admin',
       token,
       message: 'Imam / Admin authenticated successfully'
     });
@@ -704,16 +821,82 @@ app.post('/api/auth/login', (req, res) => {
 
   return res.status(401).json({
     success: false,
-    error: 'Incorrect Imam Passcode. Default is: mosq2026'
+    error: 'Incorrect Imam Passcode.'
   });
 });
 
-app.get('/api/auth/verify', (req, res) => {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ') && authHeader.length > 10) {
-    return res.json({ authenticated: true });
+// Ephemeral "Give It a Try" Temporary Trial Session Launcher
+app.post('/api/auth/trial', async (req, res) => {
+  try {
+    const rawName = (req.body && typeof req.body.mosqueName === 'string') ? req.body.mosqueName.trim() : '';
+    const mosqueName = rawName ? rawName.slice(0, 60) : 'Temporary Trial Session';
+    const primaryLanguage = (req.body && typeof req.body.primaryLanguage === 'string' && req.body.primaryLanguage.trim())
+      ? req.body.primaryLanguage.trim()
+      : (process.env.DEFAULT_PRIMARY_LANGUAGE || 'en');
+
+    const trialId = `try-${crypto.randomBytes(4).toString('hex')}`;
+    const protocol = req.headers['x-forwarded-proto'] || req.protocol;
+    const hostUrl = `${protocol}://${req.get('host')}`;
+
+    const session = await sessionManager.createSession({
+      sessionId: trialId,
+      mosqueName,
+      primaryLanguage,
+      hostUrl,
+      isTemporary: true
+    });
+
+    const token = authService.issueTrialToken(session.id);
+    console.log(`[Trial] Created temporary session "${session.id}" ("${mosqueName}").`);
+
+    return res.json({
+      success: true,
+      role: 'trial',
+      token,
+      sessionId: session.id,
+      session,
+      message: 'Temporary trial session created — automatically removed when you close the browser tab.'
+    });
+  } catch (err) {
+    console.error('[Trial] Failed to create temporary session:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to create temporary trial session' });
   }
-  return res.status(401).json({ authenticated: false });
+});
+
+app.get('/api/auth/verify', (req, res) => {
+  const auth = authService.authenticateRequest(req);
+  if (!auth) {
+    return res.status(401).json({ authenticated: false });
+  }
+  if (auth.role === 'trial') {
+    const sess = sessionManager.getSession(auth.sessionId);
+    if (!sess || !sess.isTemporary) {
+      return res.status(401).json({ authenticated: false, expired: true });
+    }
+    sessionManager.touchTrialSession(sess.id);
+  }
+  return res.json({
+    authenticated: true,
+    role: auth.role,
+    sessionId: auth.sessionId || null
+  });
+});
+
+// Trial liveness heartbeat & immediate tab-close cleanup endpoints
+app.post('/api/session/:id/trial-heartbeat', requireSessionOwnerOrAdmin, (req, res) => {
+  const sess = sessionManager.getSession(req.params.id);
+  if (!sess || !sess.isTemporary) {
+    return res.status(404).json({ success: false, error: 'Temporary session not found' });
+  }
+  sessionManager.touchTrialSession(sess.id);
+  cancelTrialDisconnectCleanup(sess.id);
+  return res.json({ success: true, active: true, sessionId: sess.id });
+});
+
+app.post('/api/session/:id/trial-close', requireSessionOwnerOrAdmin, (req, res) => {
+  const canonicalId = sessionManager.getCanonicalId(req.params.id);
+  const deleted = destroyTrialSession(canonicalId, 'tab-closed');
+  return res.json({ success: true, deleted });
 });
 
 // System Status and configured AI providers
@@ -794,13 +977,13 @@ app.get('/api/qrcode', async (req, res) => {
   }
 });
 
-// List all mosque sessions
-app.get('/api/sessions', (req, res) => {
+// List all mosque sessions (Admin only — excludes ephemeral trial sessions)
+app.get('/api/sessions', requireAdmin, (req, res) => {
   res.json(sessionManager.getAllActiveSessions());
 });
 
-// Create custom session with secure unique ID
-app.post('/api/session/create', async (req, res) => {
+// Create custom session with secure unique ID (Admin only)
+app.post('/api/session/create', requireAdmin, async (req, res) => {
   const { sessionId, mosqueName, primaryLanguage } = req.body;
   
   let cleanId = (sessionId || mosqueName || 'mosque')
@@ -826,7 +1009,7 @@ app.post('/api/session/create', async (req, res) => {
 });
 
 // Start Session
-app.post('/api/session/:id/start', (req, res) => {
+app.post('/api/session/:id/start', requireSessionOwnerOrAdmin, (req, res) => {
   if (sonioxService.isConfigured()) {
     for (const [key, gate] of Array.from(sonioxService.activeGates.entries())) {
       if (gate.sessionId !== req.params.id) {
@@ -842,7 +1025,7 @@ app.post('/api/session/:id/start', (req, res) => {
 });
 
 // Resume Session (alias to start)
-app.post('/api/session/:id/resume', (req, res) => {
+app.post('/api/session/:id/resume', requireSessionOwnerOrAdmin, (req, res) => {
   if (sonioxService.isConfigured()) {
     for (const [key, gate] of Array.from(sonioxService.activeGates.entries())) {
       if (gate.sessionId !== req.params.id) {
@@ -858,7 +1041,7 @@ app.post('/api/session/:id/resume', (req, res) => {
 });
 
 // Pause Session
-app.post('/api/session/:id/pause', (req, res) => {
+app.post('/api/session/:id/pause', requireSessionOwnerOrAdmin, (req, res) => {
   sessionManager.setPublisherState(req.params.id, false);
   if (sonioxService.isConfigured()) {
     sonioxService.closeSessionGates(req.params.id);
@@ -869,7 +1052,7 @@ app.post('/api/session/:id/pause', (req, res) => {
 });
 
 // End Session
-app.post('/api/session/:id/end', (req, res) => {
+app.post('/api/session/:id/end', requireSessionOwnerOrAdmin, (req, res) => {
   sessionManager.setPublisherState(req.params.id, false);
   if (sonioxService.isConfigured()) {
     sonioxService.closeSessionGates(req.params.id);
@@ -881,7 +1064,7 @@ app.post('/api/session/:id/end', (req, res) => {
 });
 
 // Publisher Lease Renewal / State
-app.post('/api/session/:id/publisher-lease', (req, res) => {
+app.post('/api/session/:id/publisher-lease', requireSessionOwnerOrAdmin, (req, res) => {
   const session = sessionManager.getSession(req.params.id);
   if (!session) return res.status(404).json({ error: 'Session not found' });
   const { active, leaseDurationMs } = req.body || {};
@@ -903,14 +1086,14 @@ app.post('/api/session/:id/publisher-lease', (req, res) => {
 });
 
 // Clear current screen text and transcripts for a session (TV and Mobile)
-app.post('/api/session/:id/clear', (req, res) => {
+app.post('/api/session/:id/clear', requireSessionOwnerOrAdmin, (req, res) => {
   const session = sessionManager.clearSessionText(req.params.id);
   if (!session) return res.status(404).json({ error: 'Session not found' });
   res.json({ success: true, message: 'Screen text cleared for session' });
 });
 
 // Microphone stopped / disabled endpoint
-app.post('/api/session/:id/mic-off', (req, res) => {
+app.post('/api/session/:id/mic-off', requireSessionOwnerOrAdmin, (req, res) => {
   sessionManager.setPublisherState(req.params.id, false);
   if (sonioxService.isConfigured()) {
     sonioxService.onMicrophoneOff(req.params.id);
@@ -919,7 +1102,8 @@ app.post('/api/session/:id/mic-off', (req, res) => {
 });
 
 // Delete Session
-app.delete('/api/session/:id', (req, res) => {
+app.delete('/api/session/:id', requireSessionOwnerOrAdmin, (req, res) => {
+  cancelTrialDisconnectCleanup(sessionManager.getCanonicalId(req.params.id));
   if (sonioxService.isConfigured()) {
     sonioxService.closeSessionGates(req.params.id);
   }
@@ -928,7 +1112,8 @@ app.delete('/api/session/:id', (req, res) => {
   res.json({ success: true, message: 'Session deleted successfully' });
 });
 
-app.post('/api/session/:id/delete', (req, res) => {
+app.post('/api/session/:id/delete', requireSessionOwnerOrAdmin, (req, res) => {
+  cancelTrialDisconnectCleanup(sessionManager.getCanonicalId(req.params.id));
   if (sonioxService.isConfigured()) {
     sonioxService.closeSessionGates(req.params.id);
   }
@@ -938,7 +1123,7 @@ app.post('/api/session/:id/delete', (req, res) => {
 });
 
 // Simulation Controls
-app.post('/api/session/:id/simulate/start', (req, res) => {
+app.post('/api/session/:id/simulate/start', requireSessionOwnerOrAdmin, (req, res) => {
   const session = sessionManager.getSession(req.params.id);
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
@@ -947,13 +1132,13 @@ app.post('/api/session/:id/simulate/start', (req, res) => {
   res.json({ message: 'Simulation started', sessionId: req.params.id });
 });
 
-app.post('/api/session/:id/simulate/stop', (req, res) => {
+app.post('/api/session/:id/simulate/stop', requireSessionOwnerOrAdmin, (req, res) => {
   sttService.stopSimulation();
   res.json({ message: 'Simulation stopped' });
 });
 
 // Direct test text injection (strictly guarded: only allowed when session is active)
-app.post('/api/session/:id/inject-text', async (req, res) => {
+app.post('/api/session/:id/inject-text', requireSessionOwnerOrAdmin, async (req, res) => {
   const { text } = req.body;
   if (!text) return res.status(400).json({ error: 'Text required' });
 
@@ -984,7 +1169,7 @@ app.post('/api/session/:id/inject-text', async (req, res) => {
 });
 
 // TV Screen Font Size, Layout & Language Settings
-app.post('/api/session/:id/tv-settings', (req, res) => {
+app.post('/api/session/:id/tv-settings', requireSessionOwnerOrAdmin, (req, res) => {
   const { fontSize, capacity, audioEnabled, showQr, tvTargetLang, tvScreenMode, tvTextAlign, sourceLanguage } = req.body;
   if (sourceLanguage && sonioxService.isConfigured()) {
     sonioxService.setSourceLanguage(req.params.id, sourceLanguage);
@@ -1013,19 +1198,19 @@ app.post('/api/session/:id/tv-settings', (req, res) => {
   });
 });
 
-// Khutbah Archives History
-app.get('/api/history', (req, res) => {
+// Khutbah Archives History (Admin only)
+app.get('/api/history', requireAdmin, (req, res) => {
   res.json(sessionManager.history);
 });
 
-// Session-specific history runs (multi-day)
-app.get('/api/session/:id/history', (req, res) => {
+// Session-specific history runs (multi-day, Admin only)
+app.get('/api/session/:id/history', requireAdmin, (req, res) => {
   const runs = sessionManager.getSessionHistory(req.params.id);
   res.json(runs);
 });
 
-// Manual archive current session run
-app.post('/api/session/:id/archive-current', (req, res) => {
+// Manual archive current session run (Admin only)
+app.post('/api/session/:id/archive-current', requireAdmin, (req, res) => {
   const record = sessionManager.archiveSessionRun(req.params.id);
   if (!record) {
     return res.status(400).json({ success: false, error: 'No speech transcripts to archive for this session yet.' });
@@ -1033,8 +1218,8 @@ app.post('/api/session/:id/archive-current', (req, res) => {
   res.json({ success: true, record });
 });
 
-// Delete specific history record
-app.delete('/api/history/:id', (req, res) => {
+// Delete specific history record (Admin only)
+app.delete('/api/history/:id', requireAdmin, (req, res) => {
   const success = sessionManager.deleteHistoryRecord(req.params.id);
   res.json({ success });
 });
@@ -1126,15 +1311,29 @@ wss.on('connection', (ws, req) => {
   let userSessionId = null;
   let userRole = 'attendee';
   let userLanguage = 'en';
+  let wsAuth = null;
 
-  // Parse connection URL query string for immediate session and role binding
+  const isAuthorizedForSession = (sid) => {
+    if (!wsAuth || !sid) return false;
+    return authService.canControlSession(wsAuth, sid, sessionManager.getCanonicalId(sid));
+  };
+
+  // Parse connection URL query string for immediate session, role, and token binding
   if (req && req.url) {
     try {
       const parsedUrl = new URL(req.url, 'http://localhost');
       const urlSession = parsedUrl.searchParams.get('session');
       const urlRole = parsedUrl.searchParams.get('role');
       const urlLang = parsedUrl.searchParams.get('lang');
-      if (urlRole) userRole = urlRole;
+      const urlToken = parsedUrl.searchParams.get('token');
+      if (urlToken) {
+        wsAuth = authService.verifyToken(urlToken);
+      }
+      if (urlRole && urlRole !== 'admin') {
+        userRole = urlRole;
+      } else if (urlRole === 'admin' && wsAuth) {
+        userRole = 'admin';
+      }
       if (urlLang) userLanguage = urlLang;
       if (urlSession) {
         if (urlSession === 'current') {
@@ -1155,22 +1354,21 @@ wss.on('connection', (ws, req) => {
         if (Buffer.isBuffer(raw) && raw.length >= 2) {
           const pcm = raw.length % 2 === 0 ? raw : raw.subarray(0, raw.length - 1);
           if (pcm.length >= 2) {
-            // STRICT SESSION ISOLATION & BILLING PROTECTION:
-            // Drop binary audio if socket has no bound sessionId or if session is not actively started ($0 idle cost)
-            if (!userSessionId) {
+            // STRICT AUTHENTICATION, SESSION ISOLATION & BILLING PROTECTION:
+            // Drop binary audio unless authenticated as admin/trial owner for this active session
+            if (!userSessionId || userRole !== 'admin' || !isAuthorizedForSession(userSessionId)) {
               return;
             }
             const session = sessionManager.getSession(userSessionId);
             if (!session || session.status !== 'active') {
               return;
             }
+            if (session.isTemporary) {
+              sessionManager.touchTrialSession(session.id);
+            }
             // Ensure publisher lease is active and touched
             if (!sessionManager.isPublisherActive(userSessionId)) {
-              if (userRole === 'admin') {
-                sessionManager.setPublisherState(userSessionId, true, 10000);
-              } else {
-                return;
-              }
+              sessionManager.setPublisherState(userSessionId, true, 10000);
             } else {
               sessionManager.touchPublisherLease(userSessionId, 10000);
             }
@@ -1188,6 +1386,11 @@ wss.on('connection', (ws, req) => {
 
       const msg = JSON.parse(raw.toString());
 
+      if (msg.token && typeof msg.token === 'string') {
+        const verified = authService.verifyToken(msg.token);
+        if (verified) wsAuth = verified;
+      }
+
       if (msg.type === 'JOIN_ROOM') {
         let requestedSessionId = msg.sessionId || userSessionId;
         if (!requestedSessionId || requestedSessionId === 'current') {
@@ -1198,7 +1401,7 @@ wss.on('connection', (ws, req) => {
           console.warn('[WS] JOIN_ROOM received without sessionId; ignoring.');
           return;
         }
-        userRole = msg.role || userRole || 'attendee';
+        const requestedRole = msg.role || userRole || 'attendee';
         userLanguage = msg.language || userLanguage || 'en';
 
         // Resolve canonical session ID — NEVER auto-create a phantom session for stale/deleted IDs
@@ -1214,6 +1417,19 @@ wss.on('connection', (ws, req) => {
           } catch (_) {}
           return;
         }
+
+        // Admin/publisher room join requires valid signed admin or scoped trial token
+        if (requestedRole === 'admin' && !isAuthorizedForSession(resolvedSession.id)) {
+          try {
+            ws.send(JSON.stringify({
+              type: 'AUTH_REQUIRED',
+              error: 'Authentication required for admin console access'
+            }));
+          } catch (_) {}
+          return;
+        }
+
+        userRole = requestedRole;
         userSessionId = resolvedSession.id;
 
         sessionManager.addSubscriber(userSessionId, ws, {
@@ -1222,6 +1438,11 @@ wss.on('connection', (ws, req) => {
           clientId: msg.clientId,
           deviceType: msg.deviceType
         });
+
+        if (userRole === 'admin' && resolvedSession.isTemporary) {
+          cancelTrialDisconnectCleanup(resolvedSession.id);
+          sessionManager.touchTrialSession(resolvedSession.id);
+        }
 
         // Send confirmation and current session info
         const currentSession = sessionManager.getSession(userSessionId);
@@ -1240,6 +1461,9 @@ wss.on('connection', (ws, req) => {
           language: msg.language,
           clientId: msg.clientId
         });
+        if (userRole === 'admin' && userSessionId && isAuthorizedForSession(userSessionId)) {
+          sessionManager.touchTrialSession(userSessionId);
+        }
         if (typeof msg.latencyP95Ms === 'number') {
           latencyMetrics.recordClientHeartbeat(userSessionId, msg.role || userRole, msg.latencyP95Ms);
         }
@@ -1264,9 +1488,12 @@ wss.on('connection', (ws, req) => {
       }
 
       if (msg.type === 'SET_SOURCE_LANGUAGE') {
-        // TV operator changed the source (input) language dropdown
         const sourceLang = msg.sourceLang || 'auto';
         const targetSessionId = msg.sessionId || userSessionId;
+        if (!isAuthorizedForSession(targetSessionId)) {
+          try { ws.send(JSON.stringify({ type: 'AUTH_REQUIRED', error: 'Authentication required' })); } catch (_) {}
+          return;
+        }
         const currentSession = sessionManager.getSession(targetSessionId);
         if (currentSession) {
           currentSession.sourceLanguage = sourceLang;
@@ -1274,7 +1501,6 @@ wss.on('connection', (ws, req) => {
         if (sonioxService.isConfigured()) {
           sonioxService.setSourceLanguage(targetSessionId, sourceLang);
         }
-        // Broadcast to all connected clients in the session to keep TV screens synced
         sessionManager.broadcastToSession(targetSessionId, {
           type: 'SOURCE_LANGUAGE_CHANGED',
           sourceLang
@@ -1284,6 +1510,10 @@ wss.on('connection', (ws, req) => {
       if (msg.type === 'UPDATE_TV_SETTINGS') {
         const { fontSize, capacity, audioEnabled, showQr, sessionId, tvTargetLang, tvScreenMode, tvTextAlign, sourceLanguage } = msg;
         const targetSessionId = sessionId || userSessionId;
+        if (!isAuthorizedForSession(targetSessionId)) {
+          try { ws.send(JSON.stringify({ type: 'AUTH_REQUIRED', error: 'Authentication required' })); } catch (_) {}
+          return;
+        }
         if (sourceLanguage) {
           if (sonioxService.isConfigured()) {
             sonioxService.setSourceLanguage(targetSessionId, sourceLanguage);
@@ -1307,13 +1537,18 @@ wss.on('connection', (ws, req) => {
 
       if (msg.type === 'CLEAR_SESSION_TEXT') {
         const targetSessionId = msg.sessionId || userSessionId;
+        if (!isAuthorizedForSession(targetSessionId)) {
+          try { ws.send(JSON.stringify({ type: 'AUTH_REQUIRED', error: 'Authentication required' })); } catch (_) {}
+          return;
+        }
         sessionManager.clearSessionText(targetSessionId);
       }
 
       if (msg.type === 'PUBLISHER_HEARTBEAT') {
         const targetSid = msg.sessionId || userSessionId;
-        if (targetSid && userRole === 'admin') {
+        if (targetSid && userRole === 'admin' && isAuthorizedForSession(targetSid)) {
           sessionManager.touchPublisherLease(targetSid, 10000);
+          sessionManager.touchTrialSession(targetSid);
           latencyMetrics.recordAdminHeartbeat(targetSid, {
             lateFrames: msg.lateFrames,
             tabHidden: msg.tabHidden,
@@ -1325,7 +1560,7 @@ wss.on('connection', (ws, req) => {
 
       if (msg.type === 'MIC_OFF') {
         const targetSessionId = msg.sessionId || userSessionId;
-        if (targetSessionId) {
+        if (targetSessionId && isAuthorizedForSession(targetSessionId)) {
           sessionManager.setPublisherState(targetSessionId, false);
           if (sonioxService.isConfigured()) {
             sonioxService.onMicrophoneOff(targetSessionId);
@@ -1337,16 +1572,18 @@ wss.on('connection', (ws, req) => {
         // Base64 audio chunk from browser WebRTC/MediaRecorder
         if (msg.base64Audio) {
           const sid = msg.sessionId || userSessionId;
-          const session = sid ? sessionManager.getSession(sid) : null;
+          if (!sid || userRole !== 'admin' || !isAuthorizedForSession(sid)) {
+            return;
+          }
+          const session = sessionManager.getSession(sid);
           if (!session || session.status !== 'active') {
             return;
           }
+          if (session.isTemporary) {
+            sessionManager.touchTrialSession(session.id);
+          }
           if (!sessionManager.isPublisherActive(session.id)) {
-            if (userRole === 'admin') {
-              sessionManager.setPublisherState(session.id, true, 10000);
-            } else {
-              return;
-            }
+            sessionManager.setPublisherState(session.id, true, 10000);
           } else {
             sessionManager.touchPublisherLease(session.id, 10000);
           }
@@ -1362,7 +1599,7 @@ wss.on('connection', (ws, req) => {
 
       if (msg.type === 'DIRECT_SPEECH') {
         // Direct speech from browser Web Speech API
-        if (msg.text && userSessionId) {
+        if (msg.text && userSessionId && userRole === 'admin' && isAuthorizedForSession(userSessionId)) {
           sttService.emit('transcript', {
             text: msg.text,
             isFinal: true,
@@ -1377,7 +1614,15 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
-    sessionManager.removeSubscriber(userSessionId, ws);
+    const closedSid = userSessionId;
+    const closedRole = userRole;
+    sessionManager.removeSubscriber(closedSid, ws);
+    if (closedRole === 'admin' && closedSid) {
+      const sess = sessionManager.getSession(closedSid);
+      if (sess && sess.isTemporary && !sessionManager.hasActiveAdminSubscriber(closedSid)) {
+        scheduleTrialDisconnectCleanup(closedSid);
+      }
+    }
   });
 });
 

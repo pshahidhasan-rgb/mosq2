@@ -21,14 +21,15 @@ function fetchJson(url) {
   });
 }
 
-function postJson(url, payload) {
+function postJson(url, payload, headers = {}) {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify(payload || {});
     const req = http.request(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(body)
+        'Content-Length': Buffer.byteLength(body),
+        ...headers
       }
     }, (res) => {
       let out = '';
@@ -87,12 +88,18 @@ async function run() {
     assert.strictEqual(emptyCurRes.status, 404, 'Expected 404 when no sessions have been created');
     console.log(' PASS: /api/session/current returned 404 with zero auto-created phantom sessions');
 
-    // 3b. Explicitly create a session and test /api/session/current
+    // 3b. Authenticate as Admin and explicitly create a session, then test /api/session/current
+    const loginRes = await postJson(`http://localhost:${TEST_PORT}/api/auth/login`, {
+      pin: process.env.ADMIN_PIN || 'mosq2026'
+    });
+    assert.strictEqual(loginRes.status, 200, 'Expected admin login to succeed');
+    const authHeaders = { Authorization: `Bearer ${loginRes.data.token}` };
+
     const createRes = await postJson(`http://localhost:${TEST_PORT}/api/session/create`, {
       sessionId: 'tv-route-test',
       mosqueName: 'Route Test Masjid',
       primaryLanguage: 'en'
-    });
+    }, authHeaders);
     assert.strictEqual(createRes.status, 200);
     console.log('Testing GET /api/session/current after explicit creation...');
     const curRes = await fetchJson(`http://localhost:${TEST_PORT}/api/session/current`);

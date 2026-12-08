@@ -3,7 +3,32 @@ const historyContainer = document.getElementById('history-container');
 
 async function loadHistory() {
   try {
-    const res = await fetch('/api/history');
+    const token = localStorage.getItem('mosq_admin_token');
+    if (!token) {
+      historyContainer.innerHTML = `
+        <div class="card" style="text-align: center; padding: 3rem 1.5rem; color: var(--text-secondary);">
+          <div style="font-size: 2.75rem; margin-bottom: 0.6rem;">🔒</div>
+          <h3 style="color: #fff; margin-bottom: 0.35rem;">Admin Authentication Required</h3>
+          <p style="font-size: 0.9rem; margin-bottom: 1.25rem;">Khutbah archives are restricted to authenticated mosque admins.</p>
+          <a href="/admin.html" class="btn btn-primary">🔓 Sign In via Admin Panel</a>
+        </div>
+      `;
+      return;
+    }
+    const res = await fetch('/api/history', {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (res.status === 401 || res.status === 403) {
+      historyContainer.innerHTML = `
+        <div class="card" style="text-align: center; padding: 3rem 1.5rem; color: var(--text-secondary);">
+          <div style="font-size: 2.75rem; margin-bottom: 0.6rem;">🔒</div>
+          <h3 style="color: #fff; margin-bottom: 0.35rem;">Session Expired or Unauthorized</h3>
+          <p style="font-size: 0.9rem; margin-bottom: 1.25rem;">Please sign in with the Imam / Admin passcode to view archived khutbahs.</p>
+          <a href="/admin.html" class="btn btn-primary">🔓 Sign In via Admin Panel</a>
+        </div>
+      `;
+      return;
+    }
     const records = await res.json();
 
     if (!records || records.length === 0) {

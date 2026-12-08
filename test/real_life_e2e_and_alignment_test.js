@@ -25,19 +25,21 @@ const sonioxService = require('../server/services/sonioxService');
 const ROOT = path.join(__dirname, '..');
 const TEST_PORT = 3398;
 
-function httpRequest(method, url, bodyObj) {
+function httpRequest(method, url, bodyObj, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const payload = bodyObj ? JSON.stringify(bodyObj) : null;
+    const headers = { ...extraHeaders };
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(payload);
+    }
     const req = http.request({
       hostname: parsed.hostname,
       port: parsed.port,
       path: parsed.pathname + parsed.search,
       method,
-      headers: payload ? {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(payload)
-      } : {}
+      headers
     }, (res) => {
       let data = '';
       res.on('data', c => { data += c; });
@@ -1165,9 +1167,20 @@ async function run() {
   let adminWs = null;
   let attendeeWs = null;
 
+  let adminToken = null;
+  let authHeaders = {};
+
   try {
+    // Authenticate as Admin first for protected session management endpoints
+    const loginRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/auth/login`, {
+      pin: process.env.ADMIN_PIN || 'mosq2026'
+    });
+    assert.strictEqual(loginRes.status, 200, 'Expected admin login to succeed');
+    adminToken = loginRes.data.token;
+    authHeaders = { Authorization: `Bearer ${adminToken}` };
+
     // 5a. Verify ZERO default/phantom sessions are auto-created on boot, on /api/session/current, or on stale WS JOIN_ROOM
-    const initialSessionsRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`);
+    const initialSessionsRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`, null, authHeaders);
     assert.strictEqual(initialSessionsRes.status, 200);
     assert.strictEqual(initialSessionsRes.data.length, 0, 'Server must start with 0 auto-created sessions');
 
@@ -1185,7 +1198,7 @@ async function run() {
     assert.strictEqual(staleReply.type, 'SESSION_NOT_FOUND', 'Stale JOIN_ROOM must return SESSION_NOT_FOUND');
     try { staleWs.close(); } catch (_) {}
 
-    const afterStaleRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`);
+    const afterStaleRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`, null, authHeaders);
     assert.strictEqual(afterStaleRes.data.length, 0, 'Stale WS JOIN_ROOM and /api/session/current must NEVER auto-create sessions');
     console.log('  PASS: Zero phantom/default sessions auto-created on startup, /api/session/current, or stale WS JOIN_ROOM');
 
@@ -1193,14 +1206,14 @@ async function run() {
       sessionId: 'align-e2e-test',
       mosqueName: 'Alignment Test Masjid',
       primaryLanguage: 'en'
-    });
+    }, authHeaders);
     assert.strictEqual(createRes.status, 200);
     createdSessionId = createRes.data.id || createRes.data.sessionId;
     assert(createdSessionId, 'Expected created session ID');
     assert.strictEqual(createRes.data.tvScreenMode, 'split');
     assert.strictEqual(createRes.data.tvTextAlign, 'center');
 
-    const startRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/start`, {});
+    const startRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/start`, {}, authHeaders);
     assert.strictEqual(startRes.status, 200);
 
     // Check /api/status latency & cardConfig telemetry + browser_mic fallback suppression
@@ -1215,11 +1228,11 @@ async function run() {
       await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/publisher-lease`, {
         active: true,
         leaseDurationMs: 10000
-      });
+      }, authHeaders);
       const supRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/inject-text`, {
         text: 'أعوذ بالله من الشيطان الرجيم',
         source: 'browser_mic'
-      });
+      }, authHeaders);
       assert.strictEqual(supRes.status, 200);
       assert.strictEqual(supRes.data.suppressed, true, 'browser_mic must be suppressed while publisher is active and Soniox is healthy');
     }
@@ -1259,7 +1272,7 @@ async function run() {
     // Inject manual Du'a phrase while active and verify mobile attendee receives LIVE_SUBTITLE with both Arabic + English
     const injectRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/inject-text`, {
       text: 'اللهم بارك لنا في أولادنا'
-    });
+    }, authHeaders);
     assert.strictEqual(injectRes.status, 200);
     await new Promise(r => setTimeout(r, 400));
     const subMsg = attMessages.find(m => m.type === 'LIVE_SUBTITLE');
@@ -1270,7 +1283,7 @@ async function run() {
     const postRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}/tv-settings`, {
       tvScreenMode: 'split',
       tvTextAlign: 'left'
-    });
+    }, authHeaders);
     assert.strictEqual(postRes.status, 200);
     assert.strictEqual(postRes.data.tvTextAlign, 'left');
 
@@ -1280,11 +1293,11 @@ async function run() {
     assert.strictEqual(lastSettingsUpdate.tvTextAlign, 'left');
     assert.strictEqual(lastSettingsUpdate.tvScreenMode, 'split');
 
-    // Update via Admin WebSocket -> translation-only + right
-    adminWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=${encodeURIComponent(createdSessionId)}&role=admin&lang=en`);
+    // Update via Admin WebSocket -> translation-only + right (with signed admin token)
+    adminWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=${encodeURIComponent(createdSessionId)}&role=admin&lang=en&token=${encodeURIComponent(adminToken)}`);
     await new Promise((resolve, reject) => {
       adminWs.on('open', () => {
-        adminWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: createdSessionId, role: 'admin', language: 'en' }));
+        adminWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: createdSessionId, role: 'admin', language: 'en', token: adminToken }));
       });
       adminWs.on('message', (raw) => {
         const msg = JSON.parse(raw.toString());
@@ -1314,7 +1327,7 @@ async function run() {
     assert.strictEqual(feedRes.data.tvTextAlign, 'right');
 
     // Verify deleting the only session leaves 0 sessions and stale reconnects do NOT resurrect it
-    const delRes = await httpRequest('DELETE', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}`);
+    const delRes = await httpRequest('DELETE', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}`, null, authHeaders);
     assert.strictEqual(delRes.status, 200);
     const resurrectWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=${encodeURIComponent(createdSessionId)}&role=tv&lang=en`);
     const resurrectReply = await new Promise((resolve, reject) => {
@@ -1326,7 +1339,7 @@ async function run() {
     });
     assert.strictEqual(resurrectReply.type, 'SESSION_NOT_FOUND', 'Deleted session must NOT be resurrected by WS JOIN_ROOM');
     try { resurrectWs.close(); } catch (_) {}
-    const afterDeleteRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`);
+    const afterDeleteRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`, null, authHeaders);
     assert.strictEqual(afterDeleteRes.data.length, 0, 'Session list must stay empty after deletion');
     createdSessionId = null;
 
@@ -1337,7 +1350,7 @@ async function run() {
     if (attendeeWs) try { attendeeWs.close(); } catch (_) {}
     if (createdSessionId) {
       try {
-        await httpRequest('DELETE', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}`);
+        await httpRequest('DELETE', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}`, null, authHeaders);
       } catch (_) {}
     }
     serverProc.kill();

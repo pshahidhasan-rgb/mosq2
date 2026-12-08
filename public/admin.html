@@ -103,31 +103,44 @@
       </div>
     </header>
 
-    <!-- Imam & Admin Authentication Overlay Modal -->
-    <div id="auth-modal" style="display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.95); backdrop-filter: blur(10px); z-index: 9999; align-items: center; justify-content: center; padding: 1.5rem;">
-      <div style="background: var(--bg-card); border: 1px solid var(--accent-gold); border-radius: 16px; padding: 2.25rem; max-width: 420px; width: 100%; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7); text-align: center;">
+    <!-- Imam & Admin Authentication Overlay Modal (Locked by Default) -->
+    <div id="auth-modal" style="display: flex; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.97); backdrop-filter: blur(12px); z-index: 9999; align-items: center; justify-content: center; padding: 1.5rem;">
+      <div style="background: var(--bg-card); border: 1px solid var(--accent-gold); border-radius: 16px; padding: 2.25rem; max-width: 440px; width: 100%; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.75); text-align: center;">
         <div style="display: flex; justify-content: center; margin-bottom: 0.85rem;">
           <img src="/logo.png" alt="Mishkah.ai" style="width: 76px; height: 76px; object-fit: cover; border-radius: 18px; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4), 0 0 16px rgba(16, 185, 129, 0.25);" />
         </div>
         <h2 style="font-size: 1.45rem; font-weight: 700; color: #f8fafc; margin-bottom: 0.35rem;">Imam & Admin Access</h2>
-        <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.5rem;">
-          Pulpit controls and live broadcasting are restricted to mosque officials.
+        <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.35rem;">
+          Pulpit controls, mosque sessions, and live broadcasting are authentication-locked.
         </p>
 
         <form id="auth-form" onsubmit="return false;" style="text-align: left;">
           <label for="admin-pin-input" style="font-size: 0.82rem; color: var(--text-secondary); display: block; margin-bottom: 0.4rem;">
-            Enter Imam Passcode / PIN:
+            Enter Imam / Admin Passcode:
           </label>
-          <input type="password" id="admin-pin-input" class="form-select" placeholder="Default PIN: mosq2026" autofocus style="font-size: 1.15rem; letter-spacing: 0.15em; text-align: center; margin-bottom: 0.75rem;" />
+          <input type="password" id="admin-pin-input" class="form-select" placeholder="Enter Admin Passcode" autocomplete="current-password" autofocus style="font-size: 1.1rem; letter-spacing: 0.14em; text-align: center; margin-bottom: 0.75rem;" />
           
           <div id="auth-error-msg" style="display: none; color: #f87171; font-size: 0.82rem; margin-bottom: 0.75rem; text-align: center; background: rgba(239, 68, 68, 0.1); padding: 0.45rem; border-radius: 6px;"></div>
 
-          <button type="button" id="btn-submit-auth" class="btn btn-primary" style="width: 100%; font-size: 0.95rem; padding: 0.65rem; margin-bottom: 0.75rem;">
-            🔓 Unlock Console
+          <button type="button" id="btn-submit-auth" class="btn btn-primary" style="width: 100%; font-size: 0.95rem; padding: 0.68rem; margin-bottom: 0.5rem;">
+            🔓 Unlock Admin Console
           </button>
 
-          <p style="font-size: 0.78rem; color: var(--text-muted); text-align: center; margin-top: 1rem; margin-bottom: 0;">
-            Worshippers / attendees do not need login.<br>(Mobile view at <a href="/join.html" target="_blank" style="color: var(--accent-emerald); text-decoration: underline;">join.html</a>)
+          <div style="display: flex; align-items: center; gap: 0.75rem; margin: 1.1rem 0 0.9rem;">
+            <div style="flex: 1; height: 1px; background: rgba(148, 163, 184, 0.22);"></div>
+            <span style="font-size: 0.74rem; font-weight: 700; color: #64748b; letter-spacing: 0.08em; text-transform: uppercase;">OR</span>
+            <div style="flex: 1; height: 1px; background: rgba(148, 163, 184, 0.22);"></div>
+          </div>
+
+          <button type="button" id="btn-give-it-a-try" class="btn btn-secondary" style="width: 100%; font-size: 0.92rem; padding: 0.68rem; border: 1px solid rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.12); color: #fde68a; font-weight: 700;">
+            ✨ Give It a Try (Temporary Session)
+          </button>
+          <p style="font-size: 0.74rem; color: #94a3b8; text-align: center; margin-top: 0.5rem; margin-bottom: 0; line-height: 1.45;">
+            Opens a full temporary console with QR code &amp; TV display.<br>Automatically disappears when you close this tab.
+          </p>
+
+          <p style="font-size: 0.75rem; color: var(--text-muted); text-align: center; margin-top: 1.1rem; margin-bottom: 0;">
+            Worshippers / attendees do not need login — scan the mosque QR code.
           </p>
         </form>
       </div>
@@ -155,7 +168,17 @@
     <!-- ══════════════════════════════════════════════
          VIEW 2: INDIVIDUAL SESSION CONTROL CONSOLE
     ══════════════════════════════════════════════ -->
-    <div id="view-session-console">
+    <div id="view-session-console" style="display: none;">
+      <!-- Temporary Trial Mode Banner -->
+      <div id="trial-mode-banner" style="display: none; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 10px; padding: 0.7rem 1rem; margin-bottom: 0.85rem; color: #fde68a; font-size: 0.84rem;">
+        <div style="display: flex; align-items: center; gap: 0.55rem;">
+          <span style="font-size: 1.05rem;">⏱️</span>
+          <span><strong>Temporary Trial Session:</strong> Full pulpit console, QR code &amp; TV display are active. Closing this tab automatically removes the session.</span>
+        </div>
+        <button type="button" id="btn-exit-trial" class="btn btn-secondary" style="font-size: 0.78rem; padding: 0.32rem 0.7rem; border-color: rgba(245, 158, 11, 0.5); color: #fde68a;">
+          ✕ End &amp; Exit Trial
+        </button>
+      </div>
       <!-- Session Lock Banner -->
       <div class="control-lock-banner" id="lock-banner">
         <span id="lock-banner-icon">🔒</span>

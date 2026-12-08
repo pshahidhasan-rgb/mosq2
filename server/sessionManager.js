@@ -56,7 +56,8 @@ class SessionManager extends EventEmitter {
     sessionId = 'default-khutbah',
     mosqueName = 'Masjid Al-Noor',
     primaryLanguage = 'en',
-    hostUrl = 'http://localhost:3000'
+    hostUrl = 'http://localhost:3000',
+    isTemporary = false
   } = {}) {
     if (this.sessions.has(sessionId)) {
       return this.sessions.get(sessionId);
@@ -73,6 +74,8 @@ class SessionManager extends EventEmitter {
       id: sessionId,
       mosqueName,
       primaryLanguage,
+      isTemporary: Boolean(isTemporary),
+      trialLastSeenAt: isTemporary ? Date.now() : null,
       tvLanguage: primaryLanguage || 'en', // Display TV target language
       tvScreenMode: 'split', // 'split' | 'translation-only'
       tvTextAlign: 'center', // 'left' | 'center' | 'right'
@@ -292,24 +295,47 @@ class SessionManager extends EventEmitter {
     if (this.httpClients) this.httpClients.delete(actualId);
     this.sessions.delete(actualId);
 
-    this.history = this.history.filter(h => h.sessionId !== actualId && h.id !== actualId);
-    this.saveHistory();
+    if (!session.isTemporary) {
+      this.history = this.history.filter(h => h.sessionId !== actualId && h.id !== actualId);
+      this.saveHistory();
+    }
 
-    this.emit('session_deleted', { sessionId: actualId });
+    this.emit('session_deleted', { sessionId: actualId, isTemporary: Boolean(session.isTemporary) });
 
     return true;
   }
 
-  getAllActiveSessions() {
-    return Array.from(this.sessions.values()).map(session => {
-      const stats = this.getSessionStats(session.id);
-      const historyRuns = this.getSessionHistory(session.id);
-      return {
-        ...session,
-        stats,
-        historyCount: historyRuns.length
-      };
-    });
+  touchTrialSession(sessionId) {
+    const session = this.getSession(sessionId);
+    if (!session || !session.isTemporary) return null;
+    session.trialLastSeenAt = Date.now();
+    return session;
+  }
+
+  hasActiveAdminSubscriber(sessionId) {
+    const actualId = this.getCanonicalId(sessionId);
+    const subs = this.subscribers.get(actualId);
+    if (!subs) return false;
+    for (const sub of subs) {
+      if (sub.role === 'admin' && sub.ws && sub.ws.readyState === 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getAllActiveSessions({ includeTemporary = false } = {}) {
+    return Array.from(this.sessions.values())
+      .filter(session => includeTemporary || !session.isTemporary)
+      .map(session => {
+        const stats = this.getSessionStats(session.id);
+        const historyRuns = this.getSessionHistory(session.id);
+        return {
+          ...session,
+          stats,
+          historyCount: historyRuns.length
+        };
+      });
   }
 
   startSession(sessionId) {
@@ -397,7 +423,7 @@ class SessionManager extends EventEmitter {
    */
   archiveSessionRun(sessionId) {
     const session = this.getSession(sessionId);
-    if (!session || !session.transcripts || session.transcripts.length === 0) {
+    if (!session || session.isTemporary || !session.transcripts || session.transcripts.length === 0) {
       return null;
     }
 

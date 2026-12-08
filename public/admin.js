@@ -67,8 +67,51 @@ const transCount = document.getElementById('trans-count');
 const authModal = document.getElementById('auth-modal');
 const adminPinInput = document.getElementById('admin-pin-input');
 const btnSubmitAuth = document.getElementById('btn-submit-auth');
+const btnGiveItATry = document.getElementById('btn-give-it-a-try');
+const trialModeBanner = document.getElementById('trial-mode-banner');
+const btnExitTrial = document.getElementById('btn-exit-trial');
 const authErrorMsg = document.getElementById('auth-error-msg');
 const btnLogout = document.getElementById('btn-logout');
+
+// Auth & Ephemeral Trial Session State
+let authMode = null; // 'admin' | 'trial' | null
+let trialSessionId = null;
+let trialHeartbeatInterval = null;
+let trialCloseSent = false;
+
+function getActiveAuthToken() {
+  if (authMode === 'trial') {
+    try { return sessionStorage.getItem('mosq_trial_token') || null; } catch (_) { return null; }
+  }
+  if (authMode === 'admin') {
+    try { return localStorage.getItem('mosq_admin_token') || null; } catch (_) { return null; }
+  }
+  try {
+    return localStorage.getItem('mosq_admin_token') || sessionStorage.getItem('mosq_trial_token') || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Automatically attach Authorization Bearer token to all same-origin /api/ requests from Admin/Trial console
+const _nativeFetch = window.fetch.bind(window);
+window.fetch = function (input, init) {
+  const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+  const isApiPath = typeof url === 'string' && (url.startsWith('/api/') || url.startsWith(window.location.origin + '/api/'));
+  if (isApiPath) {
+    const token = getActiveAuthToken();
+    if (token) {
+      const nextInit = init ? { ...init } : {};
+      const headers = new Headers(nextInit.headers || (input instanceof Request ? input.headers : undefined));
+      if (!headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      nextInit.headers = headers;
+      return _nativeFetch(input, nextInit);
+    }
+  }
+  return _nativeFetch(input, init);
+};
 
 // QR Preview Modal elements
 const modalQrPreview = document.getElementById('modal-qr-preview');
@@ -101,27 +144,226 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-// ─── AUTHENTICATION ───
-async function checkAuth() {
-  const token = localStorage.getItem('mosq_admin_token');
-  if (!token) {
-    showAuthModal();
-    return false;
+// ─── AUTHENTICATION & TEMPORARY TRIAL MODE ───
+function applyAuthModeUI() {
+  const isTrial = authMode === 'trial';
+  if (trialModeBanner) {
+    trialModeBanner.style.display = isTrial ? 'flex' : 'none';
   }
-  try {
-    const res = await fetch('/api/auth/verify', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (res.ok) {
-      hideAuthModal();
-      return true;
+  if (btnNavSessions) {
+    btnNavSessions.style.display = isTrial ? 'none' : (currentSessionId ? 'inline-flex' : 'none');
+  }
+  if (btnHeaderHistory) {
+    btnHeaderHistory.style.display = isTrial ? 'none' : 'inline-flex';
+  }
+  if (btnLogout) {
+    btnLogout.textContent = isTrial ? '✕ Exit Trial' : '🔒 Lock';
+    btnLogout.title = isTrial ? 'End Temporary Session & Lock' : 'Lock Console';
+  }
+}
+
+function stopTrialHeartbeat() {
+  if (trialHeartbeatInterval) {
+    clearInterval(trialHeartbeatInterval);
+    trialHeartbeatInterval = null;
+  }
+}
+
+function startTrialHeartbeat(sid) {
+  stopTrialHeartbeat();
+  if (!sid) return;
+  trialHeartbeatInterval = setInterval(() => {
+    if (authMode !== 'trial' || !trialSessionId) {
+      stopTrialHeartbeat();
+      return;
     }
-  } catch (e) {}
+    fetch(`/api/session/${encodeURIComponent(trialSessionId)}/trial-heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    }).then((res) => {
+      if (res.status === 401 || res.status === 404) {
+        stopTrialHeartbeat();
+        clearTrialStorage();
+        showAuthModal();
+      }
+    }).catch(() => {});
+  }, 15000);
+}
+
+function clearTrialStorage() {
+  try {
+    sessionStorage.removeItem('mosq_trial_token');
+    sessionStorage.removeItem('mosq_trial_session_id');
+  } catch (_) {}
+}
+
+function sendTrialCloseBeacon() {
+  if (authMode !== 'trial' || !trialSessionId || trialCloseSent) return;
+  trialCloseSent = true;
+  const sid = trialSessionId;
+  let token = null;
+  try { token = sessionStorage.getItem('mosq_trial_token'); } catch (_) {}
+  const closeUrl = `/api/session/${encodeURIComponent(sid)}/trial-close`;
+  const payload = JSON.stringify({ token: token || '' });
+  try {
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(closeUrl, new Blob([payload], { type: 'application/json' }));
+    }
+  } catch (_) {}
+  try {
+    _nativeFetch(closeUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: payload,
+      keepalive: true
+    }).catch(() => {});
+  } catch (_) {}
+  stopTrialHeartbeat();
+  clearTrialStorage();
+}
+
+async function exitTrialSession() {
+  stopMicrophone();
+  stopTrialHeartbeat();
+  if (ws) {
+    try { ws.onclose = null; ws.close(); } catch (_) {}
+    ws = null;
+  }
+  sendTrialCloseBeacon();
+  authMode = null;
+  trialSessionId = null;
+  currentSessionId = null;
+  trialCloseSent = false;
+  if (viewSessionConsole) viewSessionConsole.style.display = 'none';
+  if (viewSessionsList) viewSessionsList.style.display = 'none';
+  try {
+    window.history.replaceState({}, '', '/admin.html');
+  } catch (_) {}
+  showAuthModal();
+}
+
+async function startTemporaryTrialSession() {
+  if (btnGiveItATry) {
+    btnGiveItATry.disabled = true;
+    btnGiveItATry.textContent = '⏳ Launching Temporary Session...';
+  }
+  if (authErrorMsg) authErrorMsg.style.display = 'none';
+  try {
+    const res = await _nativeFetch('/api/auth/trial', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mosqueName: 'Temporary Trial Session', primaryLanguage: 'en' })
+    });
+    const data = await res.json();
+    if (res.ok && data.success && data.token && data.sessionId) {
+      authMode = 'trial';
+      trialSessionId = data.sessionId;
+      currentSessionId = data.sessionId;
+      trialCloseSent = false;
+      try {
+        sessionStorage.setItem('mosq_trial_token', data.token);
+        sessionStorage.setItem('mosq_trial_session_id', data.sessionId);
+      } catch (_) {}
+      try {
+        window.history.replaceState({}, '', `/admin.html?session=${encodeURIComponent(data.sessionId)}&trial=1`);
+      } catch (_) {}
+      applyAuthModeUI();
+      startTrialHeartbeat(data.sessionId);
+      hideAuthModal();
+      await initPostAuth();
+      return true;
+    } else {
+      if (authErrorMsg) {
+        authErrorMsg.textContent = data.error || 'Could not start temporary trial session.';
+        authErrorMsg.style.display = 'block';
+      }
+    }
+  } catch (e) {
+    if (authErrorMsg) {
+      authErrorMsg.textContent = 'Connection error: ' + e.message;
+      authErrorMsg.style.display = 'block';
+    }
+  } finally {
+    if (btnGiveItATry) {
+      btnGiveItATry.disabled = false;
+      btnGiveItATry.textContent = '✨ Give It a Try (Temporary Session)';
+    }
+  }
+  return false;
+}
+
+async function checkAuth() {
+  // 1. Check full Admin token first (persistent in localStorage)
+  let adminToken = null;
+  try { adminToken = localStorage.getItem('mosq_admin_token'); } catch (_) {}
+  if (adminToken) {
+    try {
+      const res = await _nativeFetch('/api/auth/verify', {
+        headers: { 'Authorization': `Bearer ${adminToken}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.authenticated && data.role === 'admin') {
+          authMode = 'admin';
+          trialSessionId = null;
+          clearTrialStorage();
+          applyAuthModeUI();
+          hideAuthModal();
+          return true;
+        }
+      }
+    } catch (_) {}
+    try { localStorage.removeItem('mosq_admin_token'); } catch (_) {}
+  }
+
+  // 2. Check tab-scoped temporary trial token in sessionStorage
+  let trialToken = null;
+  let storedTrialSid = null;
+  try {
+    trialToken = sessionStorage.getItem('mosq_trial_token');
+    storedTrialSid = sessionStorage.getItem('mosq_trial_session_id');
+  } catch (_) {}
+  if (trialToken && storedTrialSid) {
+    try {
+      const res = await _nativeFetch('/api/auth/verify', {
+        headers: { 'Authorization': `Bearer ${trialToken}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.authenticated && data.role === 'trial' && data.sessionId) {
+          authMode = 'trial';
+          trialSessionId = data.sessionId;
+          currentSessionId = data.sessionId;
+          trialCloseSent = false;
+          applyAuthModeUI();
+          startTrialHeartbeat(data.sessionId);
+          hideAuthModal();
+          return true;
+        }
+      }
+    } catch (_) {}
+    clearTrialStorage();
+  }
+
+  // 3. Direct "?try=1" entry from landing page launches an ephemeral trial session immediately
+  if (urlParams.get('try') === '1') {
+    const launched = await startTemporaryTrialSession();
+    if (launched) return 'launched';
+  }
+
+  authMode = null;
+  trialSessionId = null;
   showAuthModal();
   return false;
 }
 
 function showAuthModal() {
+  if (viewSessionsList) viewSessionsList.style.display = 'none';
+  if (viewSessionConsole) viewSessionConsole.style.display = 'none';
   if (authModal) authModal.style.display = 'flex';
   if (adminPinInput) setTimeout(() => adminPinInput.focus(), 100);
 }
@@ -135,12 +377,12 @@ if (btnSubmitAuth) {
   btnSubmitAuth.addEventListener('click', async () => {
     const pin = adminPinInput ? adminPinInput.value : '';
     if (!pin) {
-      authErrorMsg.textContent = 'Please enter the Imam Passcode.';
+      authErrorMsg.textContent = 'Please enter the Imam / Admin Passcode.';
       authErrorMsg.style.display = 'block';
       return;
     }
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await _nativeFetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin })
@@ -148,16 +390,33 @@ if (btnSubmitAuth) {
       const data = await res.json();
       if (res.ok && data.success) {
         localStorage.setItem('mosq_admin_token', data.token);
+        clearTrialStorage();
+        authMode = 'admin';
+        trialSessionId = null;
+        if (adminPinInput) adminPinInput.value = '';
+        applyAuthModeUI();
         hideAuthModal();
-        init();
+        await initPostAuth();
       } else {
-        authErrorMsg.textContent = data.error || 'Incorrect passcode. Default is: mosq2026';
+        authErrorMsg.textContent = data.error || 'Incorrect Imam Passcode.';
         authErrorMsg.style.display = 'block';
       }
     } catch (e) {
       authErrorMsg.textContent = 'Connection error: ' + e.message;
       authErrorMsg.style.display = 'block';
     }
+  });
+}
+
+if (btnGiveItATry) {
+  btnGiveItATry.addEventListener('click', () => {
+    startTemporaryTrialSession();
+  });
+}
+
+if (btnExitTrial) {
+  btnExitTrial.addEventListener('click', () => {
+    exitTrialSession();
   });
 }
 
@@ -172,14 +431,27 @@ if (adminPinInput) {
 
 if (btnLogout) {
   btnLogout.addEventListener('click', () => {
+    if (authMode === 'trial') {
+      exitTrialSession();
+      return;
+    }
     stopMicrophone();
+    if (ws) {
+      try { ws.onclose = null; ws.close(); } catch (_) {}
+      ws = null;
+    }
     localStorage.removeItem('mosq_admin_token');
+    authMode = null;
     showAuthModal();
   });
 }
 
 // ─── SESSIONS VIEW SWITCHER ───
 function setupViewRouting() {
+  applyAuthModeUI();
+  if (authMode === 'trial' && trialSessionId) {
+    currentSessionId = trialSessionId;
+  }
   if (!currentSessionId) {
     // Show Sessions Management View
     if (viewSessionsList) viewSessionsList.style.display = 'block';
@@ -192,7 +464,7 @@ function setupViewRouting() {
     // Show Console View for specific session
     if (viewSessionsList) viewSessionsList.style.display = 'none';
     if (viewSessionConsole) viewSessionConsole.style.display = 'block';
-    if (btnNavSessions) {
+    if (btnNavSessions && authMode !== 'trial') {
       btnNavSessions.style.display = 'inline-flex';
       btnNavSessions.onclick = () => {
         window.location.href = '/admin.html';
@@ -1328,9 +1600,10 @@ function stopMicrophone() {
       } catch (_) {}
     }
     const offUrl = `/api/session/${encodeURIComponent(currentSessionId)}/mic-off`;
+    const activeTok = getActiveAuthToken();
     try {
       if (navigator.sendBeacon) {
-        navigator.sendBeacon(offUrl, new Blob(['{}'], { type: 'application/json' }));
+        navigator.sendBeacon(offUrl, new Blob([JSON.stringify({ token: activeTok || '' })], { type: 'application/json' }));
       }
     } catch (_) {}
     try {
@@ -1373,15 +1646,21 @@ function stopMicrophone() {
   btnToggleMic.className = 'btn btn-secondary';
 }
 
-// Window lifecycle listeners to ensure microphone & server gates release on tab close/nav
+// Window lifecycle listeners to ensure microphone, server gates, & temporary trial sessions clean up on tab close/nav
 window.addEventListener('pagehide', () => {
   if (micActive) {
     stopMicrophone();
+  }
+  if (authMode === 'trial') {
+    sendTrialCloseBeacon();
   }
 });
 window.addEventListener('beforeunload', () => {
   if (micActive) {
     stopMicrophone();
+  }
+  if (authMode === 'trial') {
+    sendTrialCloseBeacon();
   }
 });
 
@@ -1390,6 +1669,16 @@ async function initConsoleSession(sessionId) {
   try {
     const res = await fetch(`/api/session/${sessionId}`);
     if (res.status === 404) {
+      if (authMode === 'trial') {
+        stopTrialHeartbeat();
+        clearTrialStorage();
+        authMode = null;
+        trialSessionId = null;
+        currentSessionId = null;
+        try { window.history.replaceState({}, '', '/admin.html'); } catch (_) {}
+        showAuthModal();
+        return;
+      }
       window.location.href = '/admin.html';
       return;
     }
@@ -1510,13 +1799,15 @@ function connectWebSocket(sessionId) {
     return;
   }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${protocol}//${window.location.host}/ws?session=${encodeURIComponent(sessionId)}&role=admin`);
+  const wsToken = getActiveAuthToken() || '';
+  ws = new WebSocket(`${protocol}//${window.location.host}/ws?session=${encodeURIComponent(sessionId)}&role=admin&token=${encodeURIComponent(wsToken)}`);
 
   ws.onopen = () => {
     ws.send(JSON.stringify({
       type: 'JOIN_ROOM',
       sessionId,
-      role: 'admin'
+      role: 'admin',
+      token: wsToken
     }));
     startAdminHeartbeat(sessionId);
   };
@@ -1524,6 +1815,15 @@ function connectWebSocket(sessionId) {
   ws.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data);
+      if (data.type === 'AUTH_REQUIRED') {
+        stopMicrophone();
+        stopTrialHeartbeat();
+        if (authMode === 'trial') clearTrialStorage();
+        else try { localStorage.removeItem('mosq_admin_token'); } catch (_) {}
+        authMode = null;
+        showAuthModal();
+        return;
+      }
       if (data.type === 'SESSION_STATUS') {
         if (data.status === 'active') setSessionActive(data.startedAt);
         else if (data.status === 'paused') setSessionPaused();
@@ -2158,26 +2458,33 @@ function initTvFontControls() {
 }
 
 // ─── INITIALIZATION ───
-async function init() {
-  initTvScreenControls();
-  initTvFontControls();
-  const authed = await checkAuth();
-  if (authed) {
-    // Check if Sonnox real-time streaming is active
-    try {
-      const res = await fetch('/api/status');
-      if (res.ok) {
-        const data = await res.json();
-        isSonnoxActive = Boolean(data.providers && (data.providers.sonioxStreaming === true || data.providers.sonioxConfigured === true));
-        isSonioxDegraded = false;
-        if (isSonnoxActive) {
-          console.log('[Sonox] Real-time streaming is ACTIVE - Web Speech fallback will be skipped');
-        }
+let controlsInitialized = false;
+async function initPostAuth() {
+  try {
+    const res = await fetch('/api/status');
+    if (res.ok) {
+      const data = await res.json();
+      isSonioxActive = Boolean(data.providers && (data.providers.sonioxStreaming === true || data.providers.sonioxConfigured === true));
+      isSonioxDegraded = false;
+      if (isSonioxActive) {
+        console.log('[Soniox] Real-time streaming is ACTIVE - Web Speech fallback will be skipped');
       }
-    } catch (e) {
-      console.warn('[Init] Could not check Sonnox status:', e.message);
     }
-    setupViewRouting();
+  } catch (e) {
+    console.warn('[Init] Could not check Soniox status:', e.message);
+  }
+  setupViewRouting();
+}
+
+async function init() {
+  if (!controlsInitialized) {
+    controlsInitialized = true;
+    initTvScreenControls();
+    initTvFontControls();
+  }
+  const authed = await checkAuth();
+  if (authed === true) {
+    await initPostAuth();
   }
 }
 
