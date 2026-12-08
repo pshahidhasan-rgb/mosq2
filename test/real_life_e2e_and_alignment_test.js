@@ -1157,6 +1157,29 @@ async function run() {
   let attendeeWs = null;
 
   try {
+    // 5a. Verify ZERO default/phantom sessions are auto-created on boot, on /api/session/current, or on stale WS JOIN_ROOM
+    const initialSessionsRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`);
+    assert.strictEqual(initialSessionsRes.status, 200);
+    assert.strictEqual(initialSessionsRes.data.length, 0, 'Server must start with 0 auto-created sessions');
+
+    const emptyCurrentRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/session/current`);
+    assert.strictEqual(emptyCurrentRes.status, 404, 'GET /api/session/current must return 404 when no sessions exist');
+
+    const staleWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=myo-youth&role=attendee&lang=en`);
+    const staleReply = await new Promise((resolve, reject) => {
+      staleWs.on('open', () => {
+        staleWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: 'myo-youth', role: 'attendee', language: 'en' }));
+      });
+      staleWs.on('message', (raw) => resolve(JSON.parse(raw.toString())));
+      staleWs.on('error', reject);
+    });
+    assert.strictEqual(staleReply.type, 'SESSION_NOT_FOUND', 'Stale JOIN_ROOM must return SESSION_NOT_FOUND');
+    try { staleWs.close(); } catch (_) {}
+
+    const afterStaleRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`);
+    assert.strictEqual(afterStaleRes.data.length, 0, 'Stale WS JOIN_ROOM and /api/session/current must NEVER auto-create sessions');
+    console.log('  PASS: Zero phantom/default sessions auto-created on startup, /api/session/current, or stale WS JOIN_ROOM');
+
     const createRes = await httpRequest('POST', `http://127.0.0.1:${TEST_PORT}/api/session/create`, {
       sessionId: 'align-e2e-test',
       mosqueName: 'Alignment Test Masjid',
@@ -1281,7 +1304,24 @@ async function run() {
     assert.strictEqual(feedRes.data.tvScreenMode, 'translation-only');
     assert.strictEqual(feedRes.data.tvTextAlign, 'right');
 
-    console.log('  PASS: Live HTTP + WebSocket tvTextAlign, tvScreenMode & mobile attendee Du\'a sync verified');
+    // Verify deleting the only session leaves 0 sessions and stale reconnects do NOT resurrect it
+    const delRes = await httpRequest('DELETE', `http://127.0.0.1:${TEST_PORT}/api/session/${createdSessionId}`);
+    assert.strictEqual(delRes.status, 200);
+    const resurrectWs = new WebSocket(`ws://127.0.0.1:${TEST_PORT}/ws?session=${encodeURIComponent(createdSessionId)}&role=tv&lang=en`);
+    const resurrectReply = await new Promise((resolve, reject) => {
+      resurrectWs.on('open', () => {
+        resurrectWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: createdSessionId, role: 'tv', language: 'en' }));
+      });
+      resurrectWs.on('message', (raw) => resolve(JSON.parse(raw.toString())));
+      resurrectWs.on('error', reject);
+    });
+    assert.strictEqual(resurrectReply.type, 'SESSION_NOT_FOUND', 'Deleted session must NOT be resurrected by WS JOIN_ROOM');
+    try { resurrectWs.close(); } catch (_) {}
+    const afterDeleteRes = await httpRequest('GET', `http://127.0.0.1:${TEST_PORT}/api/sessions`);
+    assert.strictEqual(afterDeleteRes.data.length, 0, 'Session list must stay empty after deletion');
+    createdSessionId = null;
+
+    console.log('  PASS: Live HTTP + WebSocket tvTextAlign, tvScreenMode, no-resurrection & mobile attendee Du\'a sync verified');
   } finally {
     if (tvWs) try { tvWs.close(); } catch (_) {}
     if (adminWs) try { adminWs.close(); } catch (_) {}

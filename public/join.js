@@ -18,7 +18,7 @@ function getQueryParam(name) {
   return null;
 }
 
-let sessionId = getQueryParam('session') || 'myo-youth';
+let sessionId = getQueryParam('session') || null;
 let currentLanguage = getQueryParam('lang') || 'en';
 let currentMosqueName = 'Live Sermon';
 
@@ -995,20 +995,23 @@ function startAttendeeHeartbeat() {
         latencyP95Ms: getMobileLatencyP95()
       }));
     }
-    fetch(`/api/session/${sessionId}/ping`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        clientId: myClientId,
-        role: 'attendee',
-        language: currentLanguage,
-        deviceType: myDeviceType
-      })
-    }).catch(() => {});
+    if (sessionId) {
+      fetch(`/api/session/${sessionId}/ping`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: myClientId,
+          role: 'attendee',
+          language: currentLanguage,
+          deviceType: myDeviceType
+        })
+      }).catch(() => {});
+    }
   }, 10000);
 }
 
 function connectWebSocket() {
+  if (!sessionId) return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
@@ -1051,7 +1054,7 @@ function connectWebSocket() {
       if (data.type === 'SESSION_CLEAR_TEXT') {
         clearSessionData();
       }
-      if (data.type === 'SESSION_DELETED') {
+      if (data.type === 'SESSION_DELETED' || data.type === 'SESSION_NOT_FOUND') {
         clearSessionData();
         updateMobileStatus('ended', 'Session Concluded');
       }
@@ -1100,10 +1103,15 @@ function connectWebSocket() {
 function startFeedSync() {
   setInterval(async () => {
     try {
-      const url = `/api/session/${sessionId}/feed${lastSyncTime ? `?since=${encodeURIComponent(lastSyncTime)}` : ''}`;
+      const base = sessionId ? `/api/session/${encodeURIComponent(sessionId)}/feed` : '/api/session/current/feed';
+      const url = `${base}${lastSyncTime ? `?since=${encodeURIComponent(lastSyncTime)}` : ''}`;
       const res = await fetch(url);
       if (!res.ok) return;
       const data = await res.json();
+      if (!sessionId && data.sessionId) {
+        sessionId = data.sessionId;
+        connectWebSocket();
+      }
       if (data.status) {
         updateMobileStatus(data.status, data.mosqueName);
       }
@@ -1332,9 +1340,13 @@ if (langModal) {
 // ═════════════════════════════════════════════
 async function fetchMosqueDetails() {
   try {
-    const res = await fetch(`/api/session/${sessionId}`);
+    const endpoint = sessionId ? `/api/session/${encodeURIComponent(sessionId)}` : '/api/session/current';
+    const res = await fetch(endpoint);
     if (res.ok) {
       const data = await res.json();
+      if (!sessionId && (data.sessionId || data.id)) {
+        sessionId = data.sessionId || data.id;
+      }
       if (data.mosqueName) {
         currentMosqueName = data.mosqueName;
         if (s1MosqueName) {

@@ -62,26 +62,9 @@ const quranAiDetector = new QuranAIDetector(openrouterKey, openrouterModel);
 const sonioxService = require('./services/sonioxService');
 const latencyMetrics = require('./services/latencyMetrics');
 
-// Active session tracking for STT distribution
-let activeLiveSessionId = 'jumuah-live-4b2c1d';
-
-// Pre-create initial default sessions with secure unique IDs
-(async () => {
-  await sessionManager.createSession({
-    sessionId: 'myo-youth-8f3a9e',
-    mosqueName: 'MYO Youth Center',
-    primaryLanguage: process.env.DEFAULT_PRIMARY_LANGUAGE || 'en',
-    hostUrl: `http://localhost:${PORT}`
-  });
-  await sessionManager.createSession({
-    sessionId: 'jumuah-live-4b2c1d',
-    mosqueName: process.env.DEFAULT_MASJID_NAME || 'Masjid Al-Noor',
-    primaryLanguage: process.env.DEFAULT_PRIMARY_LANGUAGE || 'en',
-    hostUrl: `http://localhost:${PORT}`
-  });
-  console.log(`[Mishkah AI] Ready with secure mosque sessions: myo-youth-8f3a9e, jumuah-live-4b2c1d`);
-
-})();
+// Active session tracking for STT distribution (never pre-seeded with demo/phantom sessions)
+let activeLiveSessionId = null;
+console.log('[Mishkah AI] Ready — zero default sessions auto-created (admin creates sessions explicitly).');
 
 // Initialize STT engine (Deepgram Nova-3 / Gladia / Simulator) only when Soniox is not active
 if (!sonioxService.isConfigured()) {
@@ -101,13 +84,10 @@ async function processTranscript({ text, isFinal, source, sessionId }) {
   const targetSessionId = sessionId || activeLiveSessionId;
   console.log(`[STT -> ${source} -> ${targetSessionId}] Received Arabic: "${cleanArabic}"`);
 
-  let session = sessionManager.getSession(targetSessionId);
+  const session = sessionManager.getSession(targetSessionId);
   if (!session) {
-    session = await sessionManager.createSession({
-      sessionId: targetSessionId,
-      mosqueName: process.env.DEFAULT_MASJID_NAME || 'Masjid Al-Noor',
-      primaryLanguage: process.env.DEFAULT_PRIMARY_LANGUAGE || 'en'
-    });
+    console.log(`[Session ${targetSessionId || 'none'}] Ignored speech because session does not exist (no auto-creation).`);
+    return null;
   }
 
   // STRICT SESSION CONTROL: Only broadcast when session is active!
@@ -761,23 +741,19 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-// Get or initialize active session (TV zero-config auto-discovery)
+// Get active or latest existing session (TV zero-config auto-discovery; NEVER auto-creates phantom sessions)
 app.get('/api/session/current', async (req, res) => {
   const protocol = req.headers['x-forwarded-proto'] || req.protocol;
   const hostUrl = `${protocol}://${req.get('host')}`;
   let session = getActiveOrLatestSession();
   if (!session) {
-    const sid = activeLiveSessionId || 'jumuah-live-4b2c1d';
-    session = await sessionManager.createSession({
-      sessionId: sid,
-      mosqueName: process.env.DEFAULT_MASJID_NAME || 'Masjid Al-Noor',
-      primaryLanguage: process.env.DEFAULT_PRIMARY_LANGUAGE || 'en',
-      hostUrl
+    return res.status(404).json({
+      error: 'No active session found',
+      sessionId: null,
+      isLive: false
     });
-    activeLiveSessionId = session.id;
-  } else {
-    session = await sessionManager.updateHostUrl(session.id, hostUrl);
   }
+  session = await sessionManager.updateHostUrl(session.id, hostUrl);
   const stats = sessionManager.getSessionStats(session.id);
   const isLive = session.status === 'active';
   res.json({
@@ -1163,10 +1139,10 @@ wss.on('connection', (ws, req) => {
       if (urlSession) {
         if (urlSession === 'current') {
           const current = getActiveOrLatestSession();
-          userSessionId = current ? current.id : activeLiveSessionId;
+          userSessionId = current ? current.id : null;
         } else {
           const resolved = sessionManager.getSession(urlSession);
-          userSessionId = resolved ? resolved.id : urlSession;
+          userSessionId = resolved ? resolved.id : null;
         }
       }
     } catch (_) {}
@@ -1225,19 +1201,20 @@ wss.on('connection', (ws, req) => {
         userRole = msg.role || userRole || 'attendee';
         userLanguage = msg.language || userLanguage || 'en';
 
-        // Resolve canonical session ID via prefix/alias match (e.g. 'myo-youth' -> 'myo-youth-8f3a9e')
+        // Resolve canonical session ID — NEVER auto-create a phantom session for stale/deleted IDs
         const resolvedSession = sessionManager.getSession(requestedSessionId);
-        if (resolvedSession) {
-          userSessionId = resolvedSession.id;
-        } else {
-          // No existing session found — create one with the requested ID
-          await sessionManager.createSession({
-            sessionId: requestedSessionId,
-            mosqueName: process.env.DEFAULT_MASJID_NAME || 'Masjid Al-Noor',
-            primaryLanguage: process.env.DEFAULT_PRIMARY_LANGUAGE || 'en'
-          });
-          userSessionId = requestedSessionId;
+        if (!resolvedSession) {
+          console.log(`[WS] JOIN_ROOM rejected for non-existent/deleted session "${requestedSessionId}" (no auto-creation).`);
+          try {
+            ws.send(JSON.stringify({
+              type: 'SESSION_NOT_FOUND',
+              sessionId: requestedSessionId,
+              error: 'Session does not exist or has been deleted'
+            }));
+          } catch (_) {}
+          return;
         }
+        userSessionId = resolvedSession.id;
 
         sessionManager.addSubscriber(userSessionId, ws, {
           role: userRole,

@@ -21,6 +21,32 @@ function fetchJson(url) {
   });
 }
 
+function postJson(url, payload) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload || {});
+    const req = http.request(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body)
+      }
+    }, (res) => {
+      let out = '';
+      res.on('data', chunk => out += chunk);
+      res.on('end', () => {
+        try {
+          resolve({ status: res.statusCode, data: JSON.parse(out) });
+        } catch (e) {
+          resolve({ status: res.statusCode, body: out });
+        }
+      });
+    });
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
+
 function fetchText(url) {
   return new Promise((resolve, reject) => {
     http.get(url, (res) => {
@@ -55,12 +81,24 @@ async function run() {
     assert(displayRes.body.includes('Live Khutbah TV Display'), 'Expected /display to serve display.html');
     console.log(' PASS: /display route returns 200 with display.html');
 
-    // 3. Test /api/session/current
-    console.log('Testing GET /api/session/current...');
+    // 3. Test /api/session/current returns 404 when no sessions exist (no phantom auto-creation)
+    console.log('Testing GET /api/session/current with 0 sessions...');
+    const emptyCurRes = await fetchJson(`http://localhost:${TEST_PORT}/api/session/current`);
+    assert.strictEqual(emptyCurRes.status, 404, 'Expected 404 when no sessions have been created');
+    console.log(' PASS: /api/session/current returned 404 with zero auto-created phantom sessions');
+
+    // 3b. Explicitly create a session and test /api/session/current
+    const createRes = await postJson(`http://localhost:${TEST_PORT}/api/session/create`, {
+      sessionId: 'tv-route-test',
+      mosqueName: 'Route Test Masjid',
+      primaryLanguage: 'en'
+    });
+    assert.strictEqual(createRes.status, 200);
+    console.log('Testing GET /api/session/current after explicit creation...');
     const curRes = await fetchJson(`http://localhost:${TEST_PORT}/api/session/current`);
     assert.strictEqual(curRes.status, 200);
     assert(curRes.data.sessionId, 'Expected sessionId in /api/session/current');
-    assert(curRes.data.mosqueName, 'Expected mosqueName in /api/session/current');
+    assert.strictEqual(curRes.data.mosqueName, 'Route Test Masjid', 'Expected explicit mosqueName in /api/session/current');
     assert.strictEqual(typeof curRes.data.isLive, 'boolean', 'Expected isLive boolean flag');
     console.log(` PASS: /api/session/current returned session: "${curRes.data.sessionId}", isLive: ${curRes.data.isLive}`);
 

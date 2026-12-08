@@ -210,6 +210,15 @@ async function loadAllSessionsList() {
     const sessions = await res.json();
 
     sessionsGridContainer.innerHTML = '';
+    if (!sessions || sessions.length === 0) {
+      sessionsGridContainer.innerHTML = `
+        <div style="grid-column: 1 / -1; text-align: center; padding: 2.5rem 1.5rem; color: #94a3b8; border: 1px dashed rgba(148, 163, 184, 0.25); border-radius: 12px;">
+          <div style="font-size: 1.05rem; font-weight: 600; color: #e2e8f0; margin-bottom: 0.35rem;">No mosque sessions yet</div>
+          <div style="font-size: 0.85rem;">Create a new session above to start translating.</div>
+        </div>
+      `;
+      return;
+    }
     sessions.forEach(sess => {
       const stats = sess.stats || { totalAttendees: 0, totalTVDisplays: 0 };
       const card = document.createElement('div');
@@ -1380,6 +1389,10 @@ window.addEventListener('beforeunload', () => {
 async function initConsoleSession(sessionId) {
   try {
     const res = await fetch(`/api/session/${sessionId}`);
+    if (res.status === 404) {
+      window.location.href = '/admin.html';
+      return;
+    }
     if (res.ok) {
       const data = await res.json();
       mosqueTitle.textContent = `${data.mosqueName} — Pulpit Console`;

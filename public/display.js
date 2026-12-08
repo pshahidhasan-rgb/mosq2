@@ -1581,7 +1581,7 @@
           if (data.type === 'SESSION_CLEAR_TEXT') {
             clearTvFeeds();
           }
-          if (data.type === 'SESSION_DELETED') {
+          if (data.type === 'SESSION_DELETED' || data.type === 'SESSION_NOT_FOUND') {
             clearTvFeeds();
             if (stageStatusBanner && stageStatusText) {
               stageStatusText.textContent = 'Session has been concluded and removed';
