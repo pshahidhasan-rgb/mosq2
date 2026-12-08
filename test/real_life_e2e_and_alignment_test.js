@@ -235,7 +235,11 @@ async function run() {
   assert(displayHtml.includes('line-height: 72px;') && displayHtml.includes('right: 28%;'), 'display.html must use flexbox-independent 3-zone #topbar layout for Smart TVs');
   const enCfgCheck = sonioxService.buildConfig('en', 'test-demo-context');
   assert(enCfgCheck.context.terms.includes('مالك يوم الدين') && enCfgCheck.context.terms.includes('إياك نعبد وإياك نستعين'), 'Soniox context must include Surah Al-Fatihah terms');
+  assert(enCfgCheck.context.terms.includes('اللهم إني أسألك الجنة') && enCfgCheck.context.terms.includes('ربي إني لما أنزلت إلي من خير فقير'), 'Soniox context must include core Prophetic/Quranic Du\'as');
   assert(enCfgCheck.context.translation_terms.some(t => t.source === 'مالك يوم الدين'), 'Soniox glossary must include Master of the Day of Judgment');
+  assert(enCfgCheck.context.translation_terms.some(t => t.source === 'يوم يقوم الحساب' && t.target === 'the Day of Reckoning'), 'Soniox glossary must map يوم يقوم الحساب to the Day of Reckoning');
+  assert(enCfgCheck.context.translation_terms.some(t => t.source === 'أسألك' && t.target === 'I ask You for'), 'Soniox glossary must map أسألك to I ask You for');
+  assert.deepStrictEqual(enCfgCheck.language_hints, ['ar', 'en'], 'Default auto-detect mode must bias toward Arabic and English without drifting into Urdu');
   console.log('  PASS: Admin & Display alignment + Smart TV topbar/QR/CSS + Soniox Al-Fatihah context present');
 
   // 3. VM test of display.js alignment & automatic scaling in both screen modes

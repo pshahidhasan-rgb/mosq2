@@ -28,7 +28,7 @@ async function run() {
   sonioxService.setSourceLanguage('test-bilingual-sess', 'ar');
   assert.deepStrictEqual(sonioxService.getSourceLanguageHints('test-bilingual-sess'), ['ar']);
   sonioxService.setSourceLanguage('test-bilingual-sess', 'auto');
-  assert.deepStrictEqual(sonioxService.getSourceLanguageHints('test-bilingual-sess'), []);
+  assert.deepStrictEqual(sonioxService.getSourceLanguageHints('test-bilingual-sess'), ['ar', 'en']);
   console.log('  PASS: Bilingual ["en", "ar"] hints configured for English Khutbah + Arabic Du\'a');
 
   // 3. Full-stop Du'a card splitting (commas stay in one card; full stops create new cards; repetitions preserved)

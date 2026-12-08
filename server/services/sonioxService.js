@@ -101,7 +101,11 @@ const GLOSSARY = {
     { source: 'دعاء', target: "Du'a" },
     { source: 'حديث', target: 'Hadith' },
     { source: 'مالك يوم الدين', target: 'Master of the Day of Judgment' },
-    { source: 'الصراط المستقيم', target: 'the straight path' }
+    { source: 'الصراط المستقيم', target: 'the straight path' },
+    { source: 'يوم يقوم الحساب', target: 'the Day of Reckoning' },
+    { source: 'أسألك', target: 'I ask You for' },
+    { source: 'التواب الرحيم', target: 'the Accepter of Repentance, the Most Merciful' },
+    { source: 'ذا الجلال والإكرام', target: 'O Possessor of Majesty and Honor' }
   ]
 };
 
@@ -327,7 +331,7 @@ class SonioxGateManager extends EventEmitter {
 
   getSourceLanguageHints(sessionId) {
     const entry = this.sessionSourceLanguages.get(sessionId || 'default');
-    return entry ? entry.hints : [];
+    return entry ? entry.hints : ['ar', 'en'];
   }
 
   getSessionSeq(sessionId) {
@@ -365,8 +369,8 @@ class SonioxGateManager extends EventEmitter {
     }
 
     if (!langCode || langCode === 'auto') {
-      this.sessionSourceLanguages.set(sid, { lang: 'auto', hints: [] });
-      console.log(`[Soniox] Source language for session "${sid}" set to: auto-detect`);
+      this.sessionSourceLanguages.set(sid, { lang: 'auto', hints: ['ar', 'en'] });
+      console.log(`[Soniox] Source language for session "${sid}" set to: auto-detect (hints=ar,en)`);
     } else {
       const normalised = SONIOX_LANG_MAP[langCode] || langCode;
       // Include Arabic ('ar') as secondary hint for mosque sermons so final Arabic Du'as & Ayahs transcribe seamlessly
@@ -480,6 +484,18 @@ class SonioxGateManager extends EventEmitter {
           'ربنا وتقبل دعاء',
           'ربنا اغفر لي ولوالدي وللمؤمنين يوم يقوم الحساب',
           'ربنا آتنا في الدنيا حسنة وفي الآخرة حسنة وقنا عذاب النار',
+          'ربنا آتنا من لدنك رحمة وهيئ لنا من أمرنا رشدا',
+          'ربنا تقبل منا إنك أنت السميع العليم وتب علينا إنك أنت التواب الرحيم',
+          'ربي إني لما أنزلت إلي من خير فقير',
+          'لا إله إلا أنت سبحانك إني كنت من الظالمين',
+          'اللهم أنت السلام ومنك السلام تباركت يا ذا الجلال والإكرام',
+          'اللهم إني أسألك الجنة',
+          'اللهم إني أسألك الفردوس',
+          'اللهم إني أسألك العافية',
+          'اللهم إني أسألك علماً نافعاً ورزقاً طيباً وعملاً متقبلاً',
+          'يا رزاق ارزقني رزقاً حلالاً طيباً يغنيني عمن سواك',
+          'سبحان ربك رب العزة عما يصفون وسلام على المرسلين',
+          'لا إله إلا الله وحده لا شريك له له الملك وله الحمد وهو على كل شيء قدير',
           'اللهم انصر الإسلام وأعز المسلمين',
           'اللهم بارك لنا في أولادنا وأزواجنا',
           'اللهم اغفر لنا وارحمنا',
