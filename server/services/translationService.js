@@ -394,14 +394,20 @@ class TranslationService {
     }
 
     // Check predefined sermon dictionary with Arabic orthography normalization (0ms canonical match)
-    // Guard: Only match against Arabic dictionary if input actually contains Arabic script,
-    // and avoid matching single words (e.g. "الرحمن") against multi-word canonical openings!
+    // Strict full-utterance match guard: ONLY match when input and dictionary entry are essentially
+    // the same utterance (>=85% length overlap), NEVER clobbering a longer Surah or Khutbah paragraph
+    // simply because it begins with "بسم الله الرحمن الرحيم" or "الحمد لله رب العالمين"!
     if (hasArabicScript(cleanText)) {
       const normalizedInput = normalizeArabic(cleanText);
-      if (normalizedInput && normalizedInput.length >= 3) {
+      if (normalizedInput && normalizedInput.length >= 6) {
         for (const { normKey, transMap } of NORMALIZED_DICTIONARY_ENTRIES) {
-          const isReverseSubMatch = normalizedInput.length >= Math.max(12, Math.floor(normKey.length * 0.7)) && normKey.includes(normalizedInput);
-          if (normKey && (normalizedInput.includes(normKey) || isReverseSubMatch)) {
+          if (!normKey) continue;
+          const minLen = Math.min(normalizedInput.length, normKey.length);
+          const maxLen = Math.max(normalizedInput.length, normKey.length);
+          const lengthRatio = maxLen > 0 ? (minLen / maxLen) : 0;
+          const isFullMatch = normalizedInput === normKey
+            || (lengthRatio >= 0.85 && (normalizedInput.includes(normKey) || normKey.includes(normalizedInput)));
+          if (isFullMatch) {
             if (transMap[targetLang]) {
               const canonical = transMap[targetLang];
               this.cache.set(cacheKey, canonical);

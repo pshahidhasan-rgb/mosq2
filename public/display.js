@@ -669,7 +669,7 @@
   function setTvQrVisibility(visible) {
     isTvQrVisible = visible !== false;
     if (qrWidget) {
-      qrWidget.style.display = isTvQrVisible ? 'flex' : 'none';
+      qrWidget.style.display = isTvQrVisible ? 'block' : 'none';
     }
   }
 
@@ -818,7 +818,7 @@
       }
       if (liveDotIndicator) liveDotIndicator.style.display = 'block';
       if (stageStatusBanner) {
-        stageStatusBanner.style.display = 'block';
+        stageStatusBanner.style.display = 'inline-block';
         stageStatusBanner.style.background = 'rgba(16, 185, 129, 0.2)';
         stageStatusBanner.style.border = '1px solid rgba(16, 185, 129, 0.4)';
         stageStatusBanner.style.color = '#34d399';
@@ -831,7 +831,7 @@
       if (status === 'paused') {
         if (liveDotIndicator) liveDotIndicator.style.display = 'none';
         if (stageStatusBanner) {
-          stageStatusBanner.style.display = 'block';
+          stageStatusBanner.style.display = 'inline-block';
           stageStatusBanner.style.background = 'rgba(245, 158, 11, 0.25)';
           stageStatusBanner.style.border = '1px solid rgba(245, 158, 11, 0.4)';
           stageStatusBanner.style.color = '#fde68a';
@@ -840,7 +840,7 @@
       } else if (status === 'ended') {
         if (liveDotIndicator) liveDotIndicator.style.display = 'none';
         if (stageStatusBanner) {
-          stageStatusBanner.style.display = 'block';
+          stageStatusBanner.style.display = 'inline-block';
           stageStatusBanner.style.background = 'rgba(239, 68, 68, 0.25)';
           stageStatusBanner.style.border = '1px solid rgba(239, 68, 68, 0.4)';
           stageStatusBanner.style.color = '#fca5a5';
@@ -1585,7 +1585,7 @@
             clearTvFeeds();
             if (stageStatusBanner && stageStatusText) {
               stageStatusText.textContent = 'Session has been concluded and removed';
-              stageStatusBanner.style.display = 'block';
+              stageStatusBanner.style.display = 'inline-block';
               stageStatusBanner.style.background = 'rgba(239, 68, 68, 0.25)';
               stageStatusBanner.style.color = '#fca5a5';
             }

@@ -231,7 +231,12 @@ async function run() {
   assert(displayHtml.includes('position: absolute;') && displayHtml.includes('width: 50%;') && displayHtml.includes('left: 50%;') && displayHtml.includes('min-width: 0;'), 'display.html must use flexbox-independent absolute 50%/50% split columns for Smart TV browsers');
   assert(displayHtml.includes('-webkit-flex'), 'display.html must include -webkit-flex prefixes for legacy Smart TV browsers');
   assert(displayHtml.includes('src="display.js?v='), 'display.html must cache-bust display.js for Smart TV browsers');
-  console.log('  PASS: Admin & Display alignment + Smart TV CSS/HTML markup present');
+  assert(displayHtml.includes('.qr-brand') && displayHtml.includes('class="qr-brand">Mishkah AI'), 'display.html must center Mishkah AI with .qr-brand for Smart TV alignment');
+  assert(displayHtml.includes('line-height: 72px;') && displayHtml.includes('right: 28%;'), 'display.html must use flexbox-independent 3-zone #topbar layout for Smart TVs');
+  const enCfgCheck = sonioxService.buildConfig('en', 'test-demo-context');
+  assert(enCfgCheck.context.terms.includes('مالك يوم الدين') && enCfgCheck.context.terms.includes('إياك نعبد وإياك نستعين'), 'Soniox context must include Surah Al-Fatihah terms');
+  assert(enCfgCheck.context.translation_terms.some(t => t.source === 'مالك يوم الدين'), 'Soniox glossary must include Master of the Day of Judgment');
+  console.log('  PASS: Admin & Display alignment + Smart TV topbar/QR/CSS + Soniox Al-Fatihah context present');
 
   // 3. VM test of display.js alignment & automatic scaling in both screen modes
   const { windowMock } = runDisplayJsInVm(displayJs);

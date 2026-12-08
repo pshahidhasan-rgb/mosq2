@@ -48,18 +48,18 @@
       user-select: none;
     }
 
-    /* ─── TOP BAR (Clean & Sleek) ─── */
+    /* ─── TOP BAR (Zero-Flexbox 3-Zone Layout — Identical on Desktop & Legacy Smart TVs) ─── */
     #topbar {
       position: fixed;
       top: 0; left: 0; right: 0;
+      width: 100%;
       height: 72px;
       background: rgba(3, 7, 17, 0.95);
+      -webkit-backdrop-filter: blur(16px);
       backdrop-filter: blur(16px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       border-bottom: 1px solid var(--divider);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 2rem;
+      display: block;
       z-index: 100;
     }
 
@@ -104,16 +104,21 @@
     }
 
     .left-status-wrapper {
-      flex: 1 1 0;
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      justify-content: flex-start;
-      padding-right: 0.75rem;
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2rem;
+      max-width: 30%;
+      line-height: 72px;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
     }
 
     #stage-status-banner {
       display: none;
+      vertical-align: middle;
+      line-height: 1.25;
       max-width: 100%;
       padding: 0.3rem 0.95rem;
       border-radius: 999px;
@@ -128,19 +133,24 @@
 
     /* Center Mosque Brand & Layout Switcher */
     .center-brand-wrapper {
-      flex: 0 0 auto;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 0.28rem; /* a little below the name to separate them */
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 28%;
+      right: 28%;
+      line-height: 72px;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
       pointer-events: auto;
     }
 
     .center-brand {
-      display: flex;
-      align-items: center;
-      gap: 0.6rem;
+      display: inline-block;
+      vertical-align: middle;
+      line-height: 1.2;
+      max-width: 100%;
     }
 
     .brand-icon {
@@ -148,14 +158,13 @@
       height: 24px;
       border-radius: 6px;
       background: transparent;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      display: inline-block;
+      vertical-align: middle;
+      margin-right: 0.55rem;
       font-weight: 900;
       font-size: 0.95rem;
       color: #030711;
       overflow: hidden;
-      flex-shrink: 0;
     }
     .brand-icon img {
       width: 100%;
@@ -166,6 +175,8 @@
     }
 
     #mosque-name {
+      display: inline-block;
+      vertical-align: middle;
       font-size: 1.05rem;
       font-weight: 700;
       letter-spacing: 0.06em;
@@ -215,13 +226,14 @@
 
     /* Right Controls: Target Language & Fullscreen */
     .right-controls-wrapper {
-      flex: 1 1 0;
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 0.65rem;
-      padding-left: 0.75rem;
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 2rem;
+      max-width: 30%;
+      line-height: 72px;
+      text-align: right;
+      white-space: nowrap;
     }
 
     /* Right Target Language Dropdown */
@@ -304,19 +316,19 @@
       border-right: 1px solid rgba(255, 255, 255, 0.08);
       border-right: 1px solid var(--divider);
       direction: ltr;
-      padding: 2rem 3rem 13rem;
+      padding: 2rem 3rem 0;
       background: radial-gradient(circle at 10% 90%, rgba(16, 185, 129, 0.03) 0%, transparent 60%);
     }
     #arabic-feed {
       direction: rtl;
     }
 
-    /* Right Side: Translation — Protected with 13rem (~208px) bottom clearance so text NEVER collides with QR code */
+    /* Right Side: Translation — Bottom clearance lives on .feed-container so scrolling NEVER collides with QR code */
     #trans-col {
       left: 50%;
       right: 0;
       direction: ltr;
-      padding: 2rem 3rem 13rem;
+      padding: 2rem 3rem 0;
       background: radial-gradient(circle at 90% 90%, rgba(59, 130, 246, 0.02) 0%, transparent 60%);
     }
 
@@ -351,7 +363,7 @@
       width: 100%;
       max-width: 100%;
       border: none !important;
-      padding: 2.5rem 5rem 13rem;
+      padding: 2.5rem 5rem 0;
       background: radial-gradient(circle at 50% 90%, rgba(59, 130, 246, 0.03) 0%, transparent 70%);
     }
     body.screen-mode-trans-only #trans-col .feed-container {
@@ -396,7 +408,7 @@
       body:not(.screen-mode-trans-only).tv-align-left #trans-col,
       body:not(.screen-mode-trans-only).tv-align-right #arabic-col,
       body:not(.screen-mode-trans-only).tv-align-right #trans-col {
-        padding: 2rem 2rem 13rem;
+        padding: 2rem 2rem 0;
       }
 
       /* Translation-Only positioning: left / center / right stage region */
@@ -415,7 +427,7 @@
         right: auto;
         width: 62%;
         max-width: 62%;
-        padding: 2.5rem 3.5rem 13rem;
+        padding: 2.5rem 3.5rem 0;
       }
       body.screen-mode-trans-only.tv-align-left #trans-col .feed-container {
         max-width: 100%;
@@ -432,7 +444,7 @@
         right: 0;
         width: 62%;
         max-width: 62%;
-        padding: 2.5rem 3.5rem 13rem;
+        padding: 2.5rem 3.5rem 0;
       }
       body.screen-mode-trans-only.tv-align-right #trans-col .feed-container {
         max-width: 100%;
@@ -442,7 +454,7 @@
     }
 
 
-    /* Content Scrolling Feed */
+    /* Content Scrolling Feed — bottom padding lives here so overflow scrolling always preserves QR clearance */
     .feed-container {
       display: -webkit-box;
       display: -webkit-flex;
@@ -453,6 +465,7 @@
       gap: calc(1.15rem * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
       width: 100%;
       margin-top: auto;
+      padding-bottom: 13rem;
       transition: transform 0.4s ease;
     }
 
@@ -568,16 +581,16 @@
       display: none !important;
     }
 
-    /* ─── BOTTOM RIGHT QR CODE WIDGET (Fixed Coordinates & Safeguarded) ─── */
+    /* ─── BOTTOM RIGHT QR CODE WIDGET (Zero-Flexbox Centered Block — Smart TV Safe) ─── */
     #qr-widget {
       position: fixed;
       bottom: 1.5rem;
       right: 2rem;
       z-index: 200;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
+      display: block;
+      text-align: center;
       background: rgba(10, 20, 32, 0.85);
+      -webkit-backdrop-filter: blur(14px);
       backdrop-filter: blur(14px);
       border: 1px solid rgba(255, 255, 255, 0.15);
       border-radius: 12px;
@@ -590,19 +603,22 @@
       background: #ffffff;
       padding: 0.3rem;
       border-radius: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      display: inline-block;
+      margin: 0 auto;
+      line-height: 0;
     }
 
     #qr-img {
       width: 100px;
       height: 100px;
       display: block;
+      margin: 0 auto;
       image-rendering: pixelated;
     }
 
     .qr-caption {
+      display: block;
+      width: 100%;
       margin-top: 0.45rem;
       font-size: 0.62rem;
       font-weight: 800;
@@ -610,6 +626,20 @@
       text-transform: uppercase;
       color: rgba(255, 255, 255, 0.85);
       text-align: center;
+      line-height: 1.25;
+    }
+
+    .qr-brand {
+      display: block;
+      width: 100%;
+      font-size: 0.52rem;
+      font-weight: 700;
+      color: rgba(255, 255, 255, 0.4);
+      margin-top: 0.25rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      text-align: center;
+      line-height: 1.2;
     }
 
     /* ─── FULLSCREEN QURAN AYAH OVERLAY (Scaled Elegantly) ─── */
@@ -691,9 +721,9 @@
       cursor: pointer;
       font-family: inherit;
       transition: all 0.2s;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
+      display: inline-block;
+      vertical-align: middle;
+      line-height: 1.25;
       white-space: nowrap;
     }
     #btn-fullscreen:hover {
@@ -704,12 +734,24 @@
 
     /* Smart TV 2x-DPR / compact CSS viewports (e.g. Samsung Tizen 960x540, 4K 3x-DPR 640x360) */
     @media (max-width: 1024px) {
+      .left-status-wrapper {
+        left: 1rem;
+      }
+      .right-controls-wrapper {
+        right: 1rem;
+      }
+      #mosque-name {
+        font-size: 0.95rem;
+      }
       #arabic-col,
       #trans-col {
-        padding: 1.25rem 1.5rem 10.5rem;
+        padding: 1.25rem 1.5rem 0;
       }
       body.screen-mode-trans-only #trans-col {
-        padding: 1.5rem 2.5rem 10.5rem;
+        padding: 1.5rem 2.5rem 0;
+      }
+      .feed-container {
+        padding-bottom: 10.5rem;
       }
       #qr-widget {
         width: 96px;
@@ -725,14 +767,29 @@
         font-size: 0.52rem;
         margin-top: 0.3rem;
       }
+      .qr-brand {
+        font-size: 0.46rem;
+        margin-top: 0.2rem;
+      }
     }
     @media (max-width: 720px) {
+      #mosque-name {
+        font-size: 0.82rem;
+      }
+      #stage-status-banner,
+      #btn-fullscreen {
+        font-size: 0.7rem;
+        padding: 0.22rem 0.6rem;
+      }
       #arabic-col,
       #trans-col {
-        padding: 1rem 1rem 8rem;
+        padding: 1rem 1rem 0;
       }
       body.screen-mode-trans-only #trans-col {
-        padding: 1.25rem 1.75rem 8rem;
+        padding: 1.25rem 1.75rem 0;
+      }
+      .feed-container {
+        padding-bottom: 8rem;
       }
       #qr-widget {
         width: 78px;
@@ -747,6 +804,10 @@
       .qr-caption {
         font-size: 0.45rem;
         margin-top: 0.2rem;
+      }
+      .qr-brand {
+        font-size: 0.4rem;
+        margin-top: 0.15rem;
       }
     }
   </style>
@@ -808,7 +869,7 @@
       <img id="qr-img" src="" alt="Scan QR to listen on phone" />
     </div>
     <div class="qr-caption">LISTEN ON YOUR PHONE</div>
-    <div style="font-size: 0.52rem; font-weight: 700; color: rgba(255, 255, 255, 0.4); margin-top: 0.25rem; letter-spacing: 0.06em; text-transform: uppercase;">Mishkah AI</div>
+    <div class="qr-brand">Mishkah AI</div>
   </aside>
 
   <!-- Quran Ayah Fullscreen Overlay — DISABLED -->
@@ -819,6 +880,6 @@
     <div id="ayah-trans"></div>
   </div>
 
-  <script src="display.js?v=20261207-tv2"></script>
+  <script src="display.js?v=20261208-tv3"></script>
 </body>
 </html>
