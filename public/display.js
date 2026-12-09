@@ -363,7 +363,7 @@
     var arabicCurrentBase = clampNumber(22.4, vw * 0.021, 32.0);
     var transHistoryBase = clampNumber(15.2, vw * 0.0125, 19.2);
     var transCurrentBase = clampNumber(19.2, vw * 0.017, 26.4);
-    var marginBase = 18.4;
+    var marginBase = 24.0;
 
     return {
       vw: vw,
@@ -374,7 +374,7 @@
       arabicCurrentPx: Math.round(arabicCurrentBase * totalScale * 10) / 10,
       transHistoryPx: Math.round(transHistoryBase * totalScale * 10) / 10,
       transCurrentPx: Math.round(transCurrentBase * totalScale * 10) / 10,
-      itemMarginPx: Math.round(marginBase * totalScale * 10) / 10
+      itemMarginPx: Math.max(16, Math.round(marginBase * totalScale * 10) / 10)
     };
   }
 
@@ -386,17 +386,54 @@
     var px = isArabicColumn
       ? (isCurrent ? m.arabicCurrentPx : m.arabicHistoryPx)
       : (isCurrent ? m.transCurrentPx : m.transHistoryPx);
+    el.style.display = 'block';
+    el.style.position = 'static';
+    el.style.height = 'auto';
     el.style.fontSize = px + 'px';
+    el.style.lineHeight = isArabicColumn ? '1.65' : '1.5';
     el.style.marginBottom = m.itemMarginPx + 'px';
+  }
+
+  function updateFeedVerticalPosition(metrics) {
+    var m = metrics || computeTvTypographyMetrics();
+    var feeds = [arabicFeed, transFeed];
+    for (var f = 0; f < feeds.length; f++) {
+      var feed = feeds[f];
+      if (!feed || !feed.style || !feed.parentElement) continue;
+      feed.style.display = 'block';
+      feed.style.height = 'auto';
+      var colHeight = feed.parentElement.clientHeight || 0;
+      if (colHeight <= 0) continue;
+      // Reserve 208px (13rem) at bottom for QR widget clearance + 32px top padding
+      var safeBand = Math.max(120, colHeight - 240);
+      var contentHeight = 0;
+      var children = feed.children || [];
+      for (var i = 0; i < children.length; i++) {
+        var h = children[i].offsetHeight || 0;
+        if (h > 0) {
+          contentHeight += h + m.itemMarginPx;
+        }
+      }
+      if (contentHeight > 0 && contentHeight < safeBand) {
+        var padTop = Math.floor((safeBand - contentHeight) * 0.45);
+        feed.style.paddingTop = (padTop > 0 ? padTop : 0) + 'px';
+      } else {
+        feed.style.paddingTop = '0px';
+      }
+    }
   }
 
   function applyDynamicTypographyStyles() {
     var m = computeTvTypographyMetrics();
     var cssText =
-      '#arabic-col .para-item.history { font-size: ' + m.arabicHistoryPx + 'px !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
-      '#arabic-col .para-item.current { font-size: ' + m.arabicCurrentPx + 'px !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
-      '#trans-col .para-item.history { font-size: ' + m.transHistoryPx + 'px !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
-      '#trans-col .para-item.current { font-size: ' + m.transCurrentPx + 'px !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n';
+      '#arabic-col, #trans-col, #arabic-feed, #trans-feed { height: auto; }\n' +
+      '#arabic-col, #trans-col { height: 100% !important; }\n' +
+      '#arabic-feed, #trans-feed { display: block !important; height: auto !important; }\n' +
+      '#arabic-col .para-item, #trans-col .para-item { display: block !important; position: static !important; height: auto !important; }\n' +
+      '#arabic-col .para-item.history { font-size: ' + m.arabicHistoryPx + 'px !important; line-height: 1.65 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
+      '#arabic-col .para-item.current { font-size: ' + m.arabicCurrentPx + 'px !important; line-height: 1.65 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
+      '#trans-col .para-item.history { font-size: ' + m.transHistoryPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
+      '#trans-col .para-item.current { font-size: ' + m.transCurrentPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n';
 
     try {
       var styleEl = document.getElementById ? document.getElementById('tv-dynamic-font-style') : null;
@@ -431,6 +468,7 @@
         applyParagraphFontSize(items[i], isArabicCol, m);
       }
     }
+    updateFeedVerticalPosition(m);
     return m;
   }
 
@@ -460,11 +498,8 @@
 
   function setVisibleColumnDisplay(el) {
     if (!el || !el.style) return;
-    // Progressive display assignment: works on legacy browsers (block), older WebKit TVs (-webkit-flex), and modern TVs (flex)
+    // Pure block display prevents Samsung Tizen / LG webOS flexbox item shrinking & vertical text overlap
     el.style.display = 'block';
-    el.style.display = '-webkit-box';
-    el.style.display = '-webkit-flex';
-    el.style.display = 'flex';
   }
 
   function applyStageLayoutStyles() {
@@ -655,6 +690,7 @@
 
   function scrollFeedsToBottom() {
     try {
+      updateFeedVerticalPosition();
       if (arabicFeed && arabicFeed.parentElement) {
         arabicFeed.parentElement.scrollTop = arabicFeed.parentElement.scrollHeight;
       }

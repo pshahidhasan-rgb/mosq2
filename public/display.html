@@ -296,12 +296,6 @@
       min-width: 0;
       height: 100%;
       display: block;
-      display: -webkit-box;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-box-orient: vertical;
-      -webkit-flex-direction: column;
-      flex-direction: column;
       overflow-y: auto;
       overflow-x: hidden;
       scrollbar-width: none;
@@ -337,9 +331,6 @@
     /* ─── SCREEN MODE: SPLIT vs TRANSLATION ONLY (Ordered after base .split-col for clean cascade) ─── */
     body.screen-mode-split #arabic-col {
       display: block;
-      display: -webkit-box;
-      display: -webkit-flex;
-      display: flex;
       left: 0;
       right: auto;
       width: 50%;
@@ -347,9 +338,6 @@
     }
     body.screen-mode-split #trans-col {
       display: block;
-      display: -webkit-box;
-      display: -webkit-flex;
-      display: flex;
       left: 50%;
       right: 0;
       width: 50%;
@@ -456,25 +444,33 @@
     }
 
 
-    /* Content Scrolling Feed — bottom padding lives here so overflow scrolling always preserves QR clearance */
+    /* Content Scrolling Feed — pure standard block flow (ZERO flexbox shrinking/overlapping on Samsung Tizen / LG webOS) */
     .feed-container {
       display: block;
-      display: -webkit-box;
-      display: -webkit-flex;
-      display: flex;
-      -webkit-box-orient: vertical;
-      -webkit-flex-direction: column;
-      flex-direction: column;
+      position: relative;
       width: 100%;
-      margin-top: auto;
+      height: auto;
+      min-height: 0;
+      margin-top: 0;
+      padding-top: 0;
       padding-bottom: 13rem;
-      transition: transform 0.4s ease;
     }
 
-    /* ─── PROPORTIONAL TYPOGRAPHY (Smart TV Pure-Pixel Scaled by display.js — Legacy-Browser Safe) ─── */
+    /* ─── PROPORTIONAL TYPOGRAPHY (Smart TV Pure-Pixel Block Flow — Zero Overlap Guarantee) ─── */
     .para-item {
-      margin-bottom: 18px;
-      transition: opacity 0.35s ease, transform 0.35s ease;
+      display: block;
+      position: static;
+      width: 100%;
+      height: auto;
+      min-height: 0;
+      margin-top: 0;
+      margin-bottom: 24px;
+      padding: 0;
+      clear: both;
+      overflow: visible;
+      overflow-wrap: break-word;
+      word-wrap: break-word;
+      transition: opacity 0.25s ease;
       color: #ffffff;
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
     }
@@ -482,7 +478,7 @@
     /* Arabic Column Typography (Static Smart-TV-safe defaults; overridden dynamically in px by #tv-dynamic-font-style & display.js) */
     #arabic-col .para-item {
       font-family: 'Amiri', 'Traditional Arabic', 'Scheherazade', 'Arabic Typesetting', serif;
-      line-height: 1.6;
+      line-height: 1.65;
       text-align: right;
       color: #ffffff;
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
@@ -498,13 +494,13 @@
       color: #ffffff;
       font-weight: 700;
       text-shadow: 0 0 28px rgba(255, 255, 255, 0.28);
-      animation: textGlowIn 0.4s ease;
+      animation: textGlowIn 0.3s ease;
     }
 
     /* Translation Column Typography (Static Smart-TV-safe defaults; overridden dynamically in px by #tv-dynamic-font-style & display.js) */
     #trans-col .para-item {
       font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      line-height: 1.45;
+      line-height: 1.5;
       text-align: left;
       color: #ffffff;
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
@@ -520,12 +516,12 @@
       color: #ffffff;
       font-weight: 600;
       text-shadow: 0 0 28px rgba(255, 255, 255, 0.28);
-      animation: textGlowIn 0.4s ease;
+      animation: textGlowIn 0.3s ease;
     }
 
     @keyframes textGlowIn {
-      from { opacity: 0; transform: translateY(12px); }
-      to { opacity: 1; transform: translateY(0); }
+      from { opacity: 0; }
+      to { opacity: 1; }
     }
 
     /* Word-by-Word Live Streaming Typewriter Styles */
@@ -879,6 +875,6 @@
     <div id="ayah-trans"></div>
   </div>
 
-  <script src="display.js?v=20261209-tv4"></script>
+  <script src="display.js?v=20261209-tv5"></script>
 </body>
 </html>

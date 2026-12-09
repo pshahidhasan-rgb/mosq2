@@ -159,10 +159,11 @@ function testSmartTvPurePixelFontSizing() {
   const displayHtml = fs.readFileSync(path.join(ROOT, 'public/display.html'), 'utf8');
   const displayJs = fs.readFileSync(path.join(ROOT, 'public/display.js'), 'utf8');
 
-  // 1. Verify display.html removed unsupported clamp() and includes #tv-dynamic-font-style + cache buster
+  // 1. Verify display.html removed unsupported clamp(), removed -webkit-box/flex-direction:column on feed, and includes #tv-dynamic-font-style + cache buster
   assert(!displayHtml.includes('clamp('), 'display.html must NOT use CSS clamp() (unsupported on legacy Smart TVs)');
+  assert(!displayHtml.includes('-webkit-box'), 'display.html must NOT use -webkit-box (causes Samsung Tizen vertical overlap)');
   assert(displayHtml.includes('<style id="tv-dynamic-font-style"></style>'), 'display.html must include #tv-dynamic-font-style');
-  assert(displayHtml.includes('src="display.js?v=20261209-tv4"'), 'display.html must bump display.js cache-buster for Smart TVs');
+  assert(displayHtml.includes('src="display.js?v=20261209-tv5"'), 'display.html must bump display.js cache-buster for Smart TVs');
 
   // 2. Run display.js in simulated 1920x1080 Smart TV VM
   const { windowMock, documentMock } = createLegacySmartTvDom();
@@ -217,8 +218,13 @@ function testSmartTvPurePixelFontSizing() {
   const trHistory = transFeed.children[0];
   const trCurrent = transFeed.children[1];
 
-  // Confirm demoted paragraph immediately got smaller history pixel size vs current
+  // Confirm demoted paragraph immediately got smaller history pixel size vs current AND pure block flow (zero flex shrinking)
   const pxNum = (el) => parseFloat(String(el.style.fontSize || '0'));
+  assert.strictEqual(arHistory.style.display, 'block', 'Arabic history item must enforce display:block');
+  assert.strictEqual(arHistory.style.position, 'static', 'Arabic history item must enforce position:static');
+  assert.strictEqual(arHistory.style.height, 'auto', 'Arabic history item must enforce height:auto');
+  assert.strictEqual(trCurrent.style.display, 'block', 'Translation current item must enforce display:block');
+  assert.strictEqual(trCurrent.style.height, 'auto', 'Translation current item must enforce height:auto');
   assert(pxNum(arHistory) > 0 && pxNum(arCurrent) > pxNum(arHistory), 'Arabic current px must be larger than demoted history px');
   assert(pxNum(trHistory) > 0 && pxNum(trCurrent) > pxNum(trHistory), 'Translation current px must be larger than demoted history px');
 

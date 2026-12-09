@@ -231,7 +231,8 @@ async function run() {
   assert(displayHtml.includes('body.screen-mode-trans-only.tv-align-right #trans-col'), 'display.html missing trans-only right rule');
   assert(displayHtml.includes('</head>'), 'display.html must properly close </head> for Smart TV HTML parsers');
   assert(displayHtml.includes('position: absolute;') && displayHtml.includes('width: 50%;') && displayHtml.includes('left: 50%;') && displayHtml.includes('min-width: 0;'), 'display.html must use flexbox-independent absolute 50%/50% split columns for Smart TV browsers');
-  assert(displayHtml.includes('-webkit-flex'), 'display.html must include -webkit-flex prefixes for legacy Smart TV browsers');
+  assert(!displayHtml.includes('-webkit-box'), 'display.html must NOT use legacy -webkit-box on feed/columns (causes Samsung Tizen paragraph overlap)');
+  assert(displayHtml.includes('.feed-container {\n      display: block;'), 'display.html must use pure display: block on .feed-container to prevent vertical text overlap');
   assert(displayHtml.includes('src="display.js?v='), 'display.html must cache-bust display.js for Smart TV browsers');
   assert(displayHtml.includes('.qr-brand') && displayHtml.includes('class="qr-brand">Mishkah AI'), 'display.html must center Mishkah AI with .qr-brand for Smart TV alignment');
   assert(displayHtml.includes('line-height: 72px;') && displayHtml.includes('right: 28%;'), 'display.html must use flexbox-independent 3-zone #topbar layout for Smart TVs');
@@ -309,7 +310,7 @@ async function run() {
   // Switch back to Split Screen -> MUST restore explicit inline 50% | 50% absolute Smart TV layout & LTR container + RTL feed
   api.applyScreenMode('split');
   assert(bodyEl.className.includes('screen-mode-split') && !bodyEl.className.includes('screen-mode-trans-only'));
-  assert.strictEqual(arabicCol.style.display, 'flex', 'Split mode must explicitly restore #arabic-col display inline');
+  assert.strictEqual(arabicCol.style.display, 'block', 'Split mode must explicitly restore #arabic-col display:block inline (zero flexbox shrinking)');
   assert.strictEqual(arabicCol.style.position, 'absolute', 'Split mode must position #arabic-col absolutely');
   assert.strictEqual(arabicCol.style.left, '0', 'Split mode must anchor #arabic-col at left:0');
   assert.strictEqual(arabicCol.style.width, '50%', 'Split mode must explicitly set #arabic-col width:50%');
