@@ -1,17 +1,20 @@
 /**
- * Mishkah AI — Cryptographic Authentication & Scoped Trial Token Service
+ * Mishkah AI — Cryptographic Authentication & Scoped Session/Trial Token Service
  * Uses HMAC-SHA256 signed tokens with constant-time verification (zero external deps).
  *
  * Roles:
- *  - 'admin': Full access to all mosque sessions, archives, and controls.
- *  - 'trial': Strictly scoped to ONE single temporary sessionId; expires automatically
- *             and cannot view/modify any other session or archive.
+ *  - 'admin':   Full Master Admin access to all mosque sessions, archives, editing, sharing, and controls.
+ *  - 'session': Strictly scoped to ONE shared mosque sessionId unlocked with that session's share password;
+ *               carries a password fingerprint so changing/disabling the password revokes tokens immediately.
+ *  - 'trial':   Strictly scoped to ONE single temporary sessionId; expires automatically
+ *               and cannot view/modify any other session or archive.
  */
 
 const crypto = require('crypto');
 
-const ADMIN_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const TRIAL_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;      // 2 hours max
+const ADMIN_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;   // 7 days
+const SESSION_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (immediately revocable on password change/disable)
+const TRIAL_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;        // 2 hours max
 
 function getAdminPin() {
   return (process.env.ADMIN_PIN || 'mosq2026').trim();
@@ -79,8 +82,11 @@ function verifyToken(token) {
     const payload = JSON.parse(base64UrlDecode(payloadStr));
     if (!payload || typeof payload !== 'object') return null;
     if (typeof payload.exp !== 'number' || Date.now() > payload.exp) return null;
-    if (payload.role !== 'admin' && payload.role !== 'trial') return null;
-    if (payload.role === 'trial' && (!payload.sessionId || typeof payload.sessionId !== 'string')) {
+    if (payload.role !== 'admin' && payload.role !== 'trial' && payload.role !== 'session') return null;
+    if ((payload.role === 'trial' || payload.role === 'session') && (!payload.sessionId || typeof payload.sessionId !== 'string')) {
+      return null;
+    }
+    if (payload.role === 'session' && (!payload.fp || typeof payload.fp !== 'string')) {
       return null;
     }
     return payload;
@@ -103,6 +109,50 @@ function issueAdminToken() {
     role: 'admin',
     iat: now,
     exp: now + ADMIN_TOKEN_TTL_MS,
+    jti: crypto.randomBytes(8).toString('hex')
+  });
+}
+
+function hashSessionPassword(password) {
+  if (!password || typeof password !== 'string') {
+    throw new Error('Password is required');
+  }
+  const trimmed = password.trim();
+  if (trimmed.length < 4 || trimmed.length > 128) {
+    throw new Error('Password must be between 4 and 128 characters');
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(trimmed, salt, 32).toString('hex');
+  const fingerprint = crypto
+    .createHash('sha256')
+    .update(`${salt}:${hash}`)
+    .digest('hex')
+    .slice(0, 12);
+  return { salt, hash, fingerprint };
+}
+
+function verifySessionPassword(password, shareSecret) {
+  if (!password || typeof password !== 'string' || !shareSecret || !shareSecret.salt || !shareSecret.hash) {
+    return false;
+  }
+  try {
+    const derived = crypto.scryptSync(password.trim(), shareSecret.salt, 32);
+    const expected = Buffer.from(shareSecret.hash, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch (_) {
+    return false;
+  }
+}
+
+function issueSessionToken(sessionId, fingerprint) {
+  const now = Date.now();
+  return signPayload({
+    role: 'session',
+    sessionId,
+    fp: fingerprint,
+    iat: now,
+    exp: now + SESSION_TOKEN_TTL_MS,
     jti: crypto.randomBytes(8).toString('hex')
   });
 }
@@ -141,7 +191,7 @@ function authenticateRequest(req) {
 function canControlSession(auth, targetSessionId, canonicalSessionId) {
   if (!auth) return false;
   if (auth.role === 'admin') return true;
-  if (auth.role === 'trial') {
+  if (auth.role === 'trial' || auth.role === 'session') {
     if (!targetSessionId && !canonicalSessionId) return false;
     return auth.sessionId === targetSessionId || (canonicalSessionId && auth.sessionId === canonicalSessionId);
   }
@@ -150,10 +200,14 @@ function canControlSession(auth, targetSessionId, canonicalSessionId) {
 
 module.exports = {
   ADMIN_TOKEN_TTL_MS,
+  SESSION_TOKEN_TTL_MS,
   TRIAL_TOKEN_TTL_MS,
   getAdminPin,
   verifyAdminPin,
+  hashSessionPassword,
+  verifySessionPassword,
   issueAdminToken,
+  issueSessionToken,
   issueTrialToken,
   verifyToken,
   extractTokenFromRequest,

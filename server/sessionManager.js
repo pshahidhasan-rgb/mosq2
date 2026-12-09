@@ -11,6 +11,7 @@ const EventEmitter = require('events');
 const isVercel = !!process.env.VERCEL;
 const DATA_DIR = isVercel ? '/tmp' : path.join(__dirname, '../data');
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 
 // Ensure data directory exists
 try {
@@ -22,11 +23,117 @@ try {
 }
 
 class SessionManager extends EventEmitter {
-  constructor() {
+  constructor(options = {}) {
     super();
     this.sessions = new Map();
-    this.subscribers = new Map(); // sessionId -> Set of { ws, role, language, clientId }
+    this.sessionShareSecrets = new Map(); // Private: sessionId -> { salt, hash, fingerprint, updatedAt } (NEVER exposed on session objects)
+    this.subscribers = new Map(); // sessionId -> Set of { ws, role, language, clientId, authRole, authFp }
+    const isRunningUnderTest = process.env.NODE_ENV === 'test' || Boolean(require.main && /[\\/]test[\\/]/.test(require.main.filename || ''));
+    this.sessionsFilePath = options.sessionsFile || SESSIONS_FILE;
+    this.persistSessionsEnabled = options.persistSessions !== undefined ? Boolean(options.persistSessions) : !isRunningUnderTest;
     this.history = this.loadHistory();
+    this.loadPersistedSessions();
+  }
+
+  loadPersistedSessions() {
+    if (!this.persistSessionsEnabled) return;
+    try {
+      if (!fs.existsSync(this.sessionsFilePath)) return;
+      const raw = fs.readFileSync(this.sessionsFilePath, 'utf8');
+      const items = JSON.parse(raw);
+      if (!Array.isArray(items)) return;
+      for (const item of items) {
+        if (!item || !item.id || item.isTemporary) continue;
+        const primaryLang = item.primaryLanguage || 'en';
+        const hasValidSecret = Boolean(
+          item.shareEnabled &&
+          item.shareSecret &&
+          item.shareSecret.salt &&
+          item.shareSecret.hash &&
+          item.shareSecret.fingerprint
+        );
+        const session = {
+          id: item.id,
+          mosqueName: item.mosqueName || 'Masjid Al-Noor',
+          primaryLanguage: primaryLang,
+          isTemporary: false,
+          trialLastSeenAt: null,
+          shareEnabled: hasValidSecret,
+          shareUpdatedAt: hasValidSecret ? (item.shareUpdatedAt || item.shareSecret.updatedAt || null) : null,
+          tvLanguage: item.tvLanguage || primaryLang,
+          tvScreenMode: item.tvScreenMode || 'split',
+          tvTextAlign: item.tvTextAlign || 'center',
+          sourceLanguage: item.sourceLanguage || 'auto',
+          tvFontSize: item.tvFontSize || 'medium',
+          tvCapacity: Number(item.tvCapacity) || 12,
+          tvAudioEnabled: Boolean(item.tvAudioEnabled),
+          tvShowQr: item.tvShowQr !== undefined ? Boolean(item.tvShowQr) : true,
+          status: 'idle',
+          publisherActive: false,
+          publisherLeaseUntil: 0,
+          publisherGeneration: 1,
+          startedAt: null,
+          endedAt: null,
+          transcripts: [],
+          detectedAyahs: [],
+          hostUrl: item.hostUrl || null,
+          joinUrl: item.joinUrl || `http://localhost:3000/join.html?session=${item.id}`,
+          qrCodeDataUrl: item.qrCodeDataUrl || '',
+          languages: ['en', 'bn', 'ur', 'fr', 'zh', 'tr'],
+          activatedLanguages: new Set([item.tvLanguage || primaryLang]),
+          createdAt: item.createdAt || new Date().toISOString()
+        };
+        this.sessions.set(session.id, session);
+        this.subscribers.set(session.id, new Set());
+        if (hasValidSecret) {
+          this.sessionShareSecrets.set(session.id, {
+            salt: item.shareSecret.salt,
+            hash: item.shareSecret.hash,
+            fingerprint: item.shareSecret.fingerprint,
+            updatedAt: item.shareSecret.updatedAt || session.shareUpdatedAt || new Date().toISOString()
+          });
+        }
+      }
+      if (this.sessions.size > 0) {
+        console.log(`[Session] Restored ${this.sessions.size} persisted mosque session(s) from disk.`);
+      }
+    } catch (err) {
+      console.warn('[Session] Failed to load persisted sessions:', err.message);
+    }
+  }
+
+  savePersistedSessions() {
+    if (!this.persistSessionsEnabled) return;
+    try {
+      const payload = [];
+      for (const session of this.sessions.values()) {
+        if (session.isTemporary) continue;
+        const secret = this.sessionShareSecrets.get(session.id) || null;
+        payload.push({
+          id: session.id,
+          mosqueName: session.mosqueName,
+          primaryLanguage: session.primaryLanguage,
+          tvLanguage: session.tvLanguage,
+          tvScreenMode: session.tvScreenMode,
+          tvTextAlign: session.tvTextAlign,
+          sourceLanguage: session.sourceLanguage,
+          tvFontSize: session.tvFontSize,
+          tvCapacity: session.tvCapacity,
+          tvAudioEnabled: session.tvAudioEnabled,
+          tvShowQr: session.tvShowQr,
+          hostUrl: session.hostUrl || null,
+          joinUrl: session.joinUrl,
+          qrCodeDataUrl: session.qrCodeDataUrl || '',
+          createdAt: session.createdAt,
+          shareEnabled: Boolean(session.shareEnabled && secret),
+          shareUpdatedAt: session.shareUpdatedAt || null,
+          shareSecret: secret
+        });
+      }
+      fs.writeFileSync(this.sessionsFilePath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+    } catch (err) {
+      console.error('[Session] Failed to save persisted sessions:', err.message);
+    }
   }
 
   loadHistory() {
@@ -76,6 +183,8 @@ class SessionManager extends EventEmitter {
       primaryLanguage,
       isTemporary: Boolean(isTemporary),
       trialLastSeenAt: isTemporary ? Date.now() : null,
+      shareEnabled: false,
+      shareUpdatedAt: null,
       tvLanguage: primaryLanguage || 'en', // Display TV target language
       tvScreenMode: 'split', // 'split' | 'translation-only'
       tvTextAlign: 'center', // 'left' | 'center' | 'right'
@@ -101,7 +210,99 @@ class SessionManager extends EventEmitter {
 
     this.sessions.set(sessionId, session);
     this.subscribers.set(sessionId, new Set());
+    if (!session.isTemporary) {
+      this.savePersistedSessions();
+    }
     return session;
+  }
+
+  updateSessionDetails(sessionId, { mosqueName, primaryLanguage } = {}) {
+    const session = this.getSession(sessionId);
+    if (!session || session.isTemporary) return null;
+
+    if (typeof mosqueName === 'string' && mosqueName.trim()) {
+      session.mosqueName = mosqueName.trim().slice(0, 80);
+    }
+    if (typeof primaryLanguage === 'string' && primaryLanguage.trim()) {
+      const nextLang = primaryLanguage.trim();
+      session.primaryLanguage = nextLang;
+      session.tvLanguage = nextLang;
+      this.activateLanguage(session.id, nextLang);
+    }
+
+    this.savePersistedSessions();
+    this.broadcastToSession(session.id, {
+      type: 'TV_SETTINGS_UPDATE',
+      mosqueName: session.mosqueName,
+      tvFontSize: session.tvFontSize,
+      tvCapacity: session.tvCapacity,
+      tvAudioEnabled: session.tvAudioEnabled,
+      tvShowQr: session.tvShowQr !== undefined ? session.tvShowQr : true,
+      tvTargetLang: session.tvLanguage,
+      tvScreenMode: session.tvScreenMode || 'split',
+      tvTextAlign: session.tvTextAlign || 'center',
+      sourceLanguage: session.sourceLanguage || 'auto'
+    });
+    return session;
+  }
+
+  setSessionSharePassword(sessionId, secretObj) {
+    const session = this.getSession(sessionId);
+    if (!session || session.isTemporary) return null;
+    if (!secretObj || !secretObj.salt || !secretObj.hash || !secretObj.fingerprint) return null;
+
+    const nowIso = new Date().toISOString();
+    this.sessionShareSecrets.set(session.id, {
+      salt: secretObj.salt,
+      hash: secretObj.hash,
+      fingerprint: secretObj.fingerprint,
+      updatedAt: nowIso
+    });
+    session.shareEnabled = true;
+    session.shareUpdatedAt = nowIso;
+    this.savePersistedSessions();
+    this.kickRevokedSharedSubscribers(session.id, secretObj.fingerprint);
+    return session;
+  }
+
+  disableSessionSharing(sessionId) {
+    const session = this.getSession(sessionId);
+    if (!session || session.isTemporary) return null;
+    this.sessionShareSecrets.delete(session.id);
+    session.shareEnabled = false;
+    session.shareUpdatedAt = null;
+    this.savePersistedSessions();
+    this.kickRevokedSharedSubscribers(session.id, null);
+    return session;
+  }
+
+  getSessionShareSecret(sessionId) {
+    const session = this.getSession(sessionId);
+    if (!session || session.isTemporary) return null;
+    return this.sessionShareSecrets.get(session.id) || null;
+  }
+
+  kickRevokedSharedSubscribers(sessionId, activeFingerprint) {
+    const actualId = this.getCanonicalId(sessionId);
+    const subs = this.subscribers.get(actualId);
+    if (!subs) return;
+    for (const sub of Array.from(subs)) {
+      if (sub.authRole === 'session' && (!activeFingerprint || sub.authFp !== activeFingerprint)) {
+        try {
+          if (sub.ws && sub.ws.readyState === 1) {
+            sub.ws.send(JSON.stringify({
+              type: 'AUTH_REQUIRED',
+              reason: 'share_revoked',
+              error: 'Session access was revoked or password was updated by the admin.'
+            }));
+          }
+        } catch (_) {}
+        try {
+          if (sub.ws) sub.ws.close(4001, 'Share access revoked');
+        } catch (_) {}
+        subs.delete(sub);
+      }
+    }
   }
 
   getSession(sessionId) {
@@ -245,6 +446,7 @@ class SessionManager extends EventEmitter {
     }
     this.broadcastToSession(sessionId, {
       type: 'TV_SETTINGS_UPDATE',
+      mosqueName: session.mosqueName,
       tvFontSize: session.tvFontSize,
       tvCapacity: session.tvCapacity,
       tvAudioEnabled: session.tvAudioEnabled,
@@ -254,6 +456,9 @@ class SessionManager extends EventEmitter {
       tvTextAlign: session.tvTextAlign || 'center',
       sourceLanguage: session.sourceLanguage || 'auto'
     });
+    if (!session.isTemporary) {
+      this.savePersistedSessions();
+    }
     return session;
   }
 
@@ -293,11 +498,13 @@ class SessionManager extends EventEmitter {
 
     this.subscribers.delete(actualId);
     if (this.httpClients) this.httpClients.delete(actualId);
+    this.sessionShareSecrets.delete(actualId);
     this.sessions.delete(actualId);
 
     if (!session.isTemporary) {
       this.history = this.history.filter(h => h.sessionId !== actualId && h.id !== actualId);
       this.saveHistory();
+      this.savePersistedSessions();
     }
 
     this.emit('session_deleted', { sessionId: actualId, isTemporary: Boolean(session.isTemporary) });
@@ -543,7 +750,7 @@ class SessionManager extends EventEmitter {
   /**
    * Adds a WebSocket connection to the session room
    */
-  addSubscriber(sessionId, ws, { role = 'attendee', language = 'en', clientId = '', deviceType = null } = {}) {
+  addSubscriber(sessionId, ws, { role = 'attendee', language = 'en', clientId = '', deviceType = null, authRole = null, authFp = null } = {}) {
     const actualId = this.getCanonicalId(sessionId);
     if (!this.subscribers.has(actualId)) {
       this.subscribers.set(actualId, new Set());
@@ -565,9 +772,11 @@ class SessionManager extends EventEmitter {
       subscriber.language = language;
       if (clientId) subscriber.clientId = clientId;
       subscriber.deviceType = resolvedDevice;
+      subscriber.authRole = authRole || subscriber.authRole || null;
+      subscriber.authFp = authFp || subscriber.authFp || null;
       subscriber.lastPing = Date.now();
     } else {
-      subscriber = { ws, role, language, clientId, deviceType: resolvedDevice, lastPing: Date.now() };
+      subscriber = { ws, role, language, clientId, deviceType: resolvedDevice, authRole: authRole || null, authFp: authFp || null, lastPing: Date.now() };
       subs.add(subscriber);
     }
 

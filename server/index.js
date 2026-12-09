@@ -772,6 +772,23 @@ function parseBeaconToken(req) {
   return null;
 }
 
+function isScopedAuthStillActive(auth) {
+  if (!auth) return false;
+  if (auth.role === 'admin') return true;
+  if (auth.role === 'trial') {
+    const sess = sessionManager.getSession(auth.sessionId);
+    return Boolean(sess && sess.isTemporary);
+  }
+  if (auth.role === 'session') {
+    const sess = sessionManager.getSession(auth.sessionId);
+    if (!sess || sess.isTemporary || !sess.shareEnabled) return false;
+    const secret = sessionManager.getSessionShareSecret(sess.id);
+    if (!secret || !secret.fingerprint) return false;
+    return secret.fingerprint === auth.fp;
+  }
+  return false;
+}
+
 function requireAdmin(req, res, next) {
   const auth = authService.authenticateRequest(req);
   if (!auth) {
@@ -790,6 +807,9 @@ function requireSessionOwnerOrAdmin(req, res, next) {
   if (!auth) {
     return res.status(401).json({ success: false, error: 'Authentication required' });
   }
+  if (!isScopedAuthStillActive(auth)) {
+    return res.status(401).json({ success: false, error: 'Session access expired or revoked', revoked: true });
+  }
   const canonicalId = sessionManager.getCanonicalId(req.params.id);
   if (!authService.canControlSession(auth, req.params.id, canonicalId)) {
     return res.status(403).json({ success: false, error: 'Not authorized to control this session' });
@@ -797,6 +817,26 @@ function requireSessionOwnerOrAdmin(req, res, next) {
   if (auth.role === 'trial') {
     sessionManager.touchTrialSession(canonicalId);
     cancelTrialDisconnectCleanup(canonicalId);
+  }
+  req.auth = auth;
+  next();
+}
+
+function requireSessionDeleter(req, res, next) {
+  const token = parseBeaconToken(req);
+  const auth = authService.verifyToken(token);
+  if (!auth) {
+    return res.status(401).json({ success: false, error: 'Authentication required' });
+  }
+  if (!isScopedAuthStillActive(auth)) {
+    return res.status(401).json({ success: false, error: 'Session access expired or revoked', revoked: true });
+  }
+  if (auth.role === 'session') {
+    return res.status(403).json({ success: false, error: 'Only Master Admin can delete a mosque session' });
+  }
+  const canonicalId = sessionManager.getCanonicalId(req.params.id);
+  if (!authService.canControlSession(auth, req.params.id, canonicalId)) {
+    return res.status(403).json({ success: false, error: 'Not authorized to delete this session' });
   }
   req.auth = auth;
   next();
@@ -868,17 +908,72 @@ app.get('/api/auth/verify', (req, res) => {
   if (!auth) {
     return res.status(401).json({ authenticated: false });
   }
-  if (auth.role === 'trial') {
+  if (!isScopedAuthStillActive(auth)) {
+    return res.status(401).json({ authenticated: false, expired: true, revoked: auth.role === 'session' });
+  }
+  let mosqueName = null;
+  if (auth.role === 'trial' || auth.role === 'session') {
     const sess = sessionManager.getSession(auth.sessionId);
-    if (!sess || !sess.isTemporary) {
-      return res.status(401).json({ authenticated: false, expired: true });
+    if (sess) {
+      mosqueName = sess.mosqueName;
+      if (auth.role === 'trial') {
+        sessionManager.touchTrialSession(sess.id);
+      }
     }
-    sessionManager.touchTrialSession(sess.id);
   }
   return res.json({
     authenticated: true,
     role: auth.role,
-    sessionId: auth.sessionId || null
+    sessionId: auth.sessionId || null,
+    mosqueName
+  });
+});
+
+// Public safe lookup for a shared session link (never leaks password hash/salt)
+app.get('/api/session/:id/share-info', (req, res) => {
+  const sess = sessionManager.getSession(req.params.id);
+  if (!sess || sess.isTemporary) {
+    return res.json({ exists: false, sessionId: null, mosqueName: null, shareEnabled: false });
+  }
+  return res.json({
+    exists: true,
+    sessionId: sess.id,
+    mosqueName: sess.mosqueName,
+    shareEnabled: Boolean(sess.shareEnabled)
+  });
+});
+
+// Shared Mosque Session Login (Imam enters per-session password -> gets scoped token for THAT session only)
+app.post('/api/auth/session-login', (req, res) => {
+  const { sessionId, password } = req.body || {};
+  if (!sessionId || typeof sessionId !== 'string' || !sessionId.trim()) {
+    return res.status(400).json({ success: false, error: 'Session ID is required' });
+  }
+  if (!password || typeof password !== 'string' || !password.trim()) {
+    return res.status(400).json({ success: false, error: 'Session password is required' });
+  }
+
+  const sess = sessionManager.getSession(sessionId.trim());
+  if (!sess || sess.isTemporary) {
+    return res.status(404).json({ success: false, error: 'Session not found' });
+  }
+  const secret = sessionManager.getSessionShareSecret(sess.id);
+  if (!sess.shareEnabled || !secret) {
+    return res.status(403).json({ success: false, error: 'Sharing is not enabled for this session.' });
+  }
+
+  if (!authService.verifySessionPassword(password, secret)) {
+    return res.status(401).json({ success: false, error: 'Incorrect session password.' });
+  }
+
+  const token = authService.issueSessionToken(sess.id, secret.fingerprint);
+  return res.json({
+    success: true,
+    role: 'session',
+    token,
+    sessionId: sess.id,
+    mosqueName: sess.mosqueName,
+    message: 'Signed in to shared mosque console'
   });
 });
 
@@ -1008,6 +1103,68 @@ app.post('/api/session/create', requireAdmin, async (req, res) => {
   res.json(session);
 });
 
+// Edit Mosque Session Details (Master Admin only)
+app.put('/api/session/:id', requireAdmin, (req, res) => {
+  const { mosqueName, primaryLanguage } = req.body || {};
+  if ((!mosqueName || !String(mosqueName).trim()) && (!primaryLanguage || !String(primaryLanguage).trim())) {
+    return res.status(400).json({ success: false, error: 'Provide mosqueName or primaryLanguage to update.' });
+  }
+  const existing = sessionManager.getSession(req.params.id);
+  if (!existing) return res.status(404).json({ success: false, error: 'Session not found' });
+  if (existing.isTemporary) {
+    return res.status(400).json({ success: false, error: 'Temporary trial sessions cannot be edited here.' });
+  }
+  const updated = sessionManager.updateSessionDetails(existing.id, { mosqueName, primaryLanguage });
+  res.json({ success: true, session: updated });
+});
+
+// Configure Per-Session Password-Protected Sharing (Master Admin only)
+app.post('/api/session/:id/share', requireAdmin, (req, res) => {
+  const existing = sessionManager.getSession(req.params.id);
+  if (!existing) return res.status(404).json({ success: false, error: 'Session not found' });
+  if (existing.isTemporary) {
+    return res.status(400).json({ success: false, error: 'Temporary trial sessions cannot be shared.' });
+  }
+
+  const { enabled, password } = req.body || {};
+  if (enabled === false) {
+    sessionManager.disableSessionSharing(existing.id);
+    return res.json({
+      success: true,
+      sessionId: existing.id,
+      mosqueName: existing.mosqueName,
+      shareEnabled: false,
+      shareUpdatedAt: null,
+      shareUrl: null
+    });
+  }
+
+  if (!password || typeof password !== 'string' || password.trim().length < 4 || password.trim().length > 128) {
+    return res.status(400).json({
+      success: false,
+      error: 'Please set a session password (4 to 128 characters).'
+    });
+  }
+
+  try {
+    const secretObj = authService.hashSessionPassword(password);
+    const updated = sessionManager.setSessionSharePassword(existing.id, secretObj);
+    const protocol = req.headers['x-forwarded-proto'] || req.protocol;
+    const hostUrl = `${protocol}://${req.get('host')}`;
+    const shareUrl = `${hostUrl}/admin.html?session=${encodeURIComponent(updated.id)}&shared=1`;
+    return res.json({
+      success: true,
+      sessionId: updated.id,
+      mosqueName: updated.mosqueName,
+      shareEnabled: true,
+      shareUpdatedAt: updated.shareUpdatedAt,
+      shareUrl
+    });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+});
+
 // Start Session
 app.post('/api/session/:id/start', requireSessionOwnerOrAdmin, (req, res) => {
   if (sonioxService.isConfigured()) {
@@ -1101,8 +1258,8 @@ app.post('/api/session/:id/mic-off', requireSessionOwnerOrAdmin, (req, res) => {
   res.json({ success: true, message: 'Microphone turned off and Soniox gates shut' });
 });
 
-// Delete Session
-app.delete('/api/session/:id', requireSessionOwnerOrAdmin, (req, res) => {
+// Delete Session (Master Admin, or Trial user deleting their own temporary session; Shared Imam strictly denied)
+app.delete('/api/session/:id', requireSessionDeleter, (req, res) => {
   cancelTrialDisconnectCleanup(sessionManager.getCanonicalId(req.params.id));
   if (sonioxService.isConfigured()) {
     sonioxService.closeSessionGates(req.params.id);
@@ -1112,7 +1269,7 @@ app.delete('/api/session/:id', requireSessionOwnerOrAdmin, (req, res) => {
   res.json({ success: true, message: 'Session deleted successfully' });
 });
 
-app.post('/api/session/:id/delete', requireSessionOwnerOrAdmin, (req, res) => {
+app.post('/api/session/:id/delete', requireSessionDeleter, (req, res) => {
   cancelTrialDisconnectCleanup(sessionManager.getCanonicalId(req.params.id));
   if (sonioxService.isConfigured()) {
     sonioxService.closeSessionGates(req.params.id);
@@ -1315,6 +1472,7 @@ wss.on('connection', (ws, req) => {
 
   const isAuthorizedForSession = (sid) => {
     if (!wsAuth || !sid) return false;
+    if (!isScopedAuthStillActive(wsAuth)) return false;
     return authService.canControlSession(wsAuth, sid, sessionManager.getCanonicalId(sid));
   };
 
@@ -1436,7 +1594,9 @@ wss.on('connection', (ws, req) => {
           role: userRole,
           language: userLanguage,
           clientId: msg.clientId,
-          deviceType: msg.deviceType
+          deviceType: msg.deviceType,
+          authRole: (userRole === 'admin' && wsAuth) ? wsAuth.role : null,
+          authFp: (userRole === 'admin' && wsAuth) ? (wsAuth.fp || null) : null
         });
 
         if (userRole === 'admin' && resolvedSession.isTemporary) {

@@ -196,6 +196,7 @@
 
   var MAX_HISTORY = 12;
   var currentTvFontSize = 'medium';
+  var currentTvFontScale = 1.0;
   var isTvAudioEnabled = false;
   var isTvQrVisible = true;
 
@@ -337,6 +338,102 @@
     return 1.0;
   }
 
+  function clampNumber(minVal, val, maxVal) {
+    if (val < minVal) return minVal;
+    if (val > maxVal) return maxVal;
+    return val;
+  }
+
+  function computeTvTypographyMetrics() {
+    var vw = 1280;
+    if (typeof window !== 'undefined') {
+      if (window.innerWidth && window.innerWidth > 0) {
+        vw = window.innerWidth;
+      } else if (document && document.documentElement && document.documentElement.clientWidth > 0) {
+        vw = document.documentElement.clientWidth;
+      }
+    }
+    var fontScale = (typeof currentTvFontScale === 'number' && !isNaN(currentTvFontScale) && currentTvFontScale > 0)
+      ? currentTvFontScale
+      : 1.0;
+    var layoutScale = computeAutoLayoutScale();
+    var totalScale = fontScale * layoutScale;
+
+    var arabicHistoryBase = clampNumber(17.6, vw * 0.015, 23.2);
+    var arabicCurrentBase = clampNumber(22.4, vw * 0.021, 32.0);
+    var transHistoryBase = clampNumber(15.2, vw * 0.0125, 19.2);
+    var transCurrentBase = clampNumber(19.2, vw * 0.017, 26.4);
+    var marginBase = 18.4;
+
+    return {
+      vw: vw,
+      fontScale: fontScale,
+      layoutScale: layoutScale,
+      totalScale: totalScale,
+      arabicHistoryPx: Math.round(arabicHistoryBase * totalScale * 10) / 10,
+      arabicCurrentPx: Math.round(arabicCurrentBase * totalScale * 10) / 10,
+      transHistoryPx: Math.round(transHistoryBase * totalScale * 10) / 10,
+      transCurrentPx: Math.round(transCurrentBase * totalScale * 10) / 10,
+      itemMarginPx: Math.round(marginBase * totalScale * 10) / 10
+    };
+  }
+
+  function applyParagraphFontSize(el, isArabicColumn, metrics) {
+    if (!el || !el.style) return;
+    var m = metrics || computeTvTypographyMetrics();
+    var cls = el.className || '';
+    var isCurrent = cls.indexOf('current') !== -1 && cls.indexOf('history') === -1;
+    var px = isArabicColumn
+      ? (isCurrent ? m.arabicCurrentPx : m.arabicHistoryPx)
+      : (isCurrent ? m.transCurrentPx : m.transHistoryPx);
+    el.style.fontSize = px + 'px';
+    el.style.marginBottom = m.itemMarginPx + 'px';
+  }
+
+  function applyDynamicTypographyStyles() {
+    var m = computeTvTypographyMetrics();
+    var cssText =
+      '#arabic-col .para-item.history { font-size: ' + m.arabicHistoryPx + 'px !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
+      '#arabic-col .para-item.current { font-size: ' + m.arabicCurrentPx + 'px !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
+      '#trans-col .para-item.history { font-size: ' + m.transHistoryPx + 'px !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
+      '#trans-col .para-item.current { font-size: ' + m.transCurrentPx + 'px !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n';
+
+    try {
+      var styleEl = document.getElementById ? document.getElementById('tv-dynamic-font-style') : null;
+      if (!styleEl && document.createElement) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'tv-dynamic-font-style';
+        styleEl.type = 'text/css';
+        var headParent = document.head || (document.getElementsByTagName && document.getElementsByTagName('head')[0]) || document.documentElement;
+        if (headParent && headParent.appendChild) {
+          headParent.appendChild(styleEl);
+        }
+      }
+      if (styleEl) {
+        if (styleEl.styleSheet) {
+          styleEl.styleSheet.cssText = cssText;
+        } else {
+          styleEl.textContent = cssText;
+        }
+      }
+    } catch (_) {}
+
+    var feedSpecs = [
+      { feed: arabicFeed, isArabic: true },
+      { feed: transFeed, isArabic: false }
+    ];
+    for (var f = 0; f < feedSpecs.length; f++) {
+      var feed = feedSpecs[f].feed;
+      var isArabicCol = feedSpecs[f].isArabic;
+      if (!feed || !feed.querySelectorAll) continue;
+      var items = feed.querySelectorAll('.para-item');
+      for (var i = 0; i < items.length; i++) {
+        applyParagraphFontSize(items[i], isArabicCol, m);
+      }
+    }
+    return m;
+  }
+
   function updateAutoLayoutScale() {
     var layoutScale = computeAutoLayoutScale();
     if (document.documentElement && document.documentElement.style) {
@@ -344,6 +441,7 @@
         document.documentElement.style.setProperty('--tv-layout-scale', String(layoutScale));
       } catch (_) {}
     }
+    applyDynamicTypographyStyles();
     return layoutScale;
   }
 
@@ -505,7 +603,7 @@
 
   // ─── TV FONT SIZE & CAPACITY ───
   function applyTvFontSize(fontSize, customCapacity, shouldScroll) {
-    if (!fontSize) return;
+    if (fontSize === undefined || fontSize === null || fontSize === '') return;
     currentTvFontSize = fontSize;
 
     var scale = 1.0;
@@ -514,23 +612,24 @@
     if (typeof fontSize === 'string' && TV_FONT_PRESETS[fontSize]) {
       scale = TV_FONT_PRESETS[fontSize].scale;
       capacity = customCapacity ? Number(customCapacity) : TV_FONT_PRESETS[fontSize].capacity;
-    } else if (!isNaN(Number(fontSize))) {
+    } else if (!isNaN(Number(fontSize)) && Number(fontSize) > 0) {
       var num = Number(fontSize);
       scale = num > 2 ? num / 100 : num;
       capacity = customCapacity ? Number(customCapacity) : Math.max(4, Math.round(12 / (scale || 1)));
     }
 
+    currentTvFontScale = scale;
     MAX_HISTORY = capacity;
     if (document.documentElement && document.documentElement.style) {
       try {
-        document.documentElement.style.setProperty('--tv-font-scale', scale);
+        document.documentElement.style.setProperty('--tv-font-scale', String(scale));
       } catch (_) {}
     }
     updateAutoLayoutScale();
 
     try {
-      localStorage.setItem('mosq_tv_font_size', fontSize);
-      if (customCapacity) localStorage.setItem('mosq_tv_capacity', customCapacity);
+      localStorage.setItem('mosq_tv_font_size', String(fontSize));
+      if (customCapacity) localStorage.setItem('mosq_tv_capacity', String(customCapacity));
     } catch (_) {}
 
     while (recentFeedItems.length > MAX_HISTORY) {
@@ -779,6 +878,7 @@
     el.style.direction = isRtl ? 'rtl' : 'ltr';
     el.style.textAlign = getEffectiveTextAlign();
     el.style.fontFamily = isRtl ? "'Amiri', 'Traditional Arabic', serif" : "'Plus Jakarta Sans', sans-serif";
+    applyParagraphFontSize(el, true);
   }
 
   function applyTranslationParagraphStyle(el) {
@@ -787,6 +887,7 @@
     el.style.direction = isRtl ? 'rtl' : 'ltr';
     el.style.textAlign = getEffectiveTextAlign();
     el.style.fontFamily = isRtl ? "'Amiri', 'Traditional Arabic', serif" : "'Plus Jakarta Sans', sans-serif";
+    applyParagraphFontSize(el, false);
   }
 
   function updateTargetColumnStyling() {
@@ -991,6 +1092,7 @@
       var prevA = arabicFeed.querySelectorAll('.para-item.current');
       for (var a = 0; a < prevA.length; a++) {
         prevA[a].className = prevA[a].className.replace(/\bcurrent\b/g, '').replace(/\s+/g, ' ') + ' history';
+        applyParagraphFontSize(prevA[a], true);
       }
 
       var pArabic = document.createElement('div');
@@ -1019,6 +1121,7 @@
       var prevT = transFeed.querySelectorAll('.para-item.current');
       for (var t = 0; t < prevT.length; t++) {
         prevT[t].className = prevT[t].className.replace(/\bcurrent\b/g, '').replace(/\s+/g, ' ') + ' history';
+        applyParagraphFontSize(prevT[t], false);
       }
 
       var pTrans = document.createElement('div');
@@ -1204,6 +1307,7 @@
         var prevs = arabicFeed.querySelectorAll('.para-item.current');
         for (var p = 0; p < prevs.length; p++) {
           prevs[p].className = prevs[p].className.replace(/\b(current|streaming)\b/g, '').replace(/\s+/g, ' ') + ' history';
+          applyParagraphFontSize(prevs[p], true);
         }
         currentArabic = document.createElement('div');
         currentArabic.className = 'para-item current' + (isFinal ? '' : ' streaming');
@@ -1234,6 +1338,7 @@
           var prevTransHolders = transFeed.querySelectorAll('.para-item.current');
           for (var th = 0; th < prevTransHolders.length; th++) {
             prevTransHolders[th].className = prevTransHolders[th].className.replace(/\b(current|streaming)\b/g, '').replace(/\s+/g, ' ') + ' history';
+            applyParagraphFontSize(prevTransHolders[th], false);
           }
           currentTransHolder = document.createElement('div');
           currentTransHolder.className = 'para-item current streaming translating-placeholder';
@@ -1293,6 +1398,7 @@
         var prevsT = transFeed.querySelectorAll('.para-item.current');
         for (var pt = 0; pt < prevsT.length; pt++) {
           prevsT[pt].className = prevsT[pt].className.replace(/\b(current|streaming)\b/g, '').replace(/\s+/g, ' ') + ' history';
+          applyParagraphFontSize(prevsT[pt], false);
         }
         currentTrans = document.createElement('div');
         currentTrans.className = 'para-item current' + (isFinal ? '' : ' streaming');
@@ -1542,6 +1648,10 @@
             if (data.session.tvShowQr !== undefined) setTvQrVisibility(data.session.tvShowQr);
           }
           if (data.type === 'TV_SETTINGS_UPDATE') {
+            if (data.mosqueName) {
+              currentMosqueName = data.mosqueName;
+              if (mosqueNameEl) mosqueNameEl.textContent = currentMosqueName;
+            }
             if (data.tvFontSize) applyTvFontSize(data.tvFontSize, data.tvCapacity, true);
             if (data.tvAudioEnabled !== undefined) setTvAudioState(data.tvAudioEnabled);
             if (data.tvShowQr !== undefined) setTvQrVisibility(data.tvShowQr);
@@ -1699,8 +1809,8 @@
             updateSourceColumnStyling();
           }
         }
-        if (data.tvFontSize && data.tvFontSize !== currentTvFontSize) {
-          applyTvFontSize(data.tvFontSize, data.tvCapacity, false);
+        if (data.tvFontSize && (String(data.tvFontSize) !== String(currentTvFontSize) || (data.tvCapacity && Number(data.tvCapacity) !== MAX_HISTORY))) {
+          applyTvFontSize(data.tvFontSize, data.tvCapacity, true);
         }
         if (data.tvAudioEnabled !== undefined && data.tvAudioEnabled !== isTvAudioEnabled) {
           setTvAudioState(data.tvAudioEnabled);
@@ -1781,12 +1891,14 @@
     applyScreenMode(screenMode);
     applyTextAlign(tvTextAlign);
 
-    // Restore font size from storage
+    // Restore font size from storage (always initialize pixel typography immediately)
     try {
       var savedSize = localStorage.getItem('mosq_tv_font_size');
       var savedCap = localStorage.getItem('mosq_tv_capacity');
-      if (savedSize) applyTvFontSize(savedSize, savedCap, false);
-    } catch (_) {}
+      applyTvFontSize(savedSize || currentTvFontSize, savedCap, false);
+    } catch (_) {
+      applyTvFontSize(currentTvFontSize, null, false);
+    }
 
     var sessionUrl = sessionId ? ('/api/session/' + encodeURIComponent(sessionId)) : '/api/session/current';
 
@@ -1964,6 +2076,8 @@
       reRenderTranslationFeed: reRenderTranslationFeed,
       applyScreenMode: applyScreenMode,
       applyTextAlign: applyTextAlign,
+      applyTvFontSize: applyTvFontSize,
+      computeTvTypographyMetrics: computeTvTypographyMetrics,
       computeAutoLayoutScale: computeAutoLayoutScale
     };
   }

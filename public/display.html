@@ -44,6 +44,8 @@
       background: var(--bg);
       color: #fff;
       font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      -webkit-text-size-adjust: none;
+      text-size-adjust: none;
       overflow: hidden;
       user-select: none;
     }
@@ -456,28 +458,28 @@
 
     /* Content Scrolling Feed — bottom padding lives here so overflow scrolling always preserves QR clearance */
     .feed-container {
+      display: block;
       display: -webkit-box;
       display: -webkit-flex;
       display: flex;
       -webkit-box-orient: vertical;
       -webkit-flex-direction: column;
       flex-direction: column;
-      gap: calc(1.15rem * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
       width: 100%;
       margin-top: auto;
       padding-bottom: 13rem;
       transition: transform 0.4s ease;
     }
 
-    /* ─── PROPORTIONAL TYPOGRAPHY (Dynamically Scaled & Balanced) ─── */
+    /* ─── PROPORTIONAL TYPOGRAPHY (Smart TV Pure-Pixel Scaled by display.js — Legacy-Browser Safe) ─── */
     .para-item {
-      margin-bottom: 0.75rem;
-      transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+      margin-bottom: 18px;
+      transition: opacity 0.35s ease, transform 0.35s ease;
       color: #ffffff;
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
     }
 
-    /* Arabic Column Typography */
+    /* Arabic Column Typography (Static Smart-TV-safe defaults; overridden dynamically in px by #tv-dynamic-font-style & display.js) */
     #arabic-col .para-item {
       font-family: 'Amiri', 'Traditional Arabic', 'Scheherazade', 'Arabic Typesetting', serif;
       line-height: 1.6;
@@ -486,22 +488,20 @@
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
     }
     #arabic-col .para-item.history {
-      font-size: 1.3rem;
-      font-size: calc(clamp(1.1rem, 1.5vw, 1.45rem) * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
+      font-size: 21px;
       color: #ffffff;
       font-weight: 500;
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
     }
     #arabic-col .para-item.current {
-      font-size: 1.7rem;
-      font-size: calc(clamp(1.4rem, 2.1vw, 2rem) * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
+      font-size: 28px;
       color: #ffffff;
       font-weight: 700;
       text-shadow: 0 0 28px rgba(255, 255, 255, 0.28);
       animation: textGlowIn 0.4s ease;
     }
 
-    /* Translation Column Typography */
+    /* Translation Column Typography (Static Smart-TV-safe defaults; overridden dynamically in px by #tv-dynamic-font-style & display.js) */
     #trans-col .para-item {
       font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       line-height: 1.45;
@@ -510,15 +510,13 @@
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
     }
     #trans-col .para-item.history {
-      font-size: 1.1rem;
-      font-size: calc(clamp(0.95rem, 1.25vw, 1.2rem) * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
+      font-size: 18px;
       color: #ffffff;
       font-weight: 500;
       text-shadow: 0 0 25px rgba(255, 255, 255, 0.22);
     }
     #trans-col .para-item.current {
-      font-size: 1.45rem;
-      font-size: calc(clamp(1.2rem, 1.7vw, 1.65rem) * var(--tv-font-scale, 1) * var(--tv-layout-scale, 1));
+      font-size: 24px;
       color: #ffffff;
       font-weight: 600;
       text-shadow: 0 0 28px rgba(255, 255, 255, 0.28);
@@ -691,7 +689,7 @@
 
     #ayah-arabic {
       font-family: 'Amiri', serif;
-      font-size: clamp(1.8rem, 3.2vw, 2.8rem);
+      font-size: 38px;
       line-height: 1.65;
       direction: rtl;
       color: #fef08a;
@@ -701,7 +699,7 @@
     }
 
     #ayah-trans {
-      font-size: clamp(1.15rem, 1.8vw, 1.55rem);
+      font-size: 22px;
       font-weight: 500;
       font-style: italic;
       color: rgba(255, 255, 255, 0.88);
@@ -811,6 +809,7 @@
       }
     }
   </style>
+  <style id="tv-dynamic-font-style"></style>
 </head>
 <body class="screen-mode-split tv-align-center" style="background:#030711; color:#ffffff; height:100%; margin:0; padding:0; overflow:hidden;">
 
@@ -880,6 +879,6 @@
     <div id="ayah-trans"></div>
   </div>
 
-  <script src="display.js?v=20261208-tv3"></script>
+  <script src="display.js?v=20261209-tv4"></script>
 </body>
 </html>

@@ -7,3 +7,5 @@ node_modules
 opencode.json
 replicate-auditor/
 chatbot/sessions/
+data/sessions.json
+data/debug/

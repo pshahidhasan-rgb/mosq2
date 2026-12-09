@@ -65,17 +65,66 @@ const transCount = document.getElementById('trans-count');
 
 // Auth elements
 const authModal = document.getElementById('auth-modal');
+const authModalTitle = document.getElementById('auth-modal-title');
+const authModalSubtitle = document.getElementById('auth-modal-subtitle');
+const authForm = document.getElementById('auth-form');
+const authNoticeMsg = document.getElementById('auth-notice-msg');
 const adminPinInput = document.getElementById('admin-pin-input');
 const btnSubmitAuth = document.getElementById('btn-submit-auth');
 const btnGiveItATry = document.getElementById('btn-give-it-a-try');
+const btnSwitchToSharedWrap = document.getElementById('btn-switch-to-shared-wrap');
+const btnSwitchToSharedAuth = document.getElementById('btn-switch-to-shared-auth');
+const sharedAuthForm = document.getElementById('shared-auth-form');
+const sharedAuthMosqueName = document.getElementById('shared-auth-mosque-name');
+const sessionPasswordInput = document.getElementById('session-password-input');
+const sharedAuthErrorMsg = document.getElementById('shared-auth-error-msg');
+const btnSubmitSessionAuth = document.getElementById('btn-submit-session-auth');
+const btnSwitchToMasterAuth = document.getElementById('btn-switch-to-master-auth');
 const trialModeBanner = document.getElementById('trial-mode-banner');
 const btnExitTrial = document.getElementById('btn-exit-trial');
+const sharedModeBanner = document.getElementById('shared-mode-banner');
+const sharedModeBannerText = document.getElementById('shared-mode-banner-text');
+const btnHeaderShare = document.getElementById('btn-header-share');
 const authErrorMsg = document.getElementById('auth-error-msg');
 const btnLogout = document.getElementById('btn-logout');
 
-// Auth & Ephemeral Trial Session State
-let authMode = null; // 'admin' | 'trial' | null
+// Edit Session Modal elements
+const modalEditSession = document.getElementById('modal-edit-session');
+const btnCloseEditModal = document.getElementById('btn-close-edit-modal');
+const btnCancelEdit = document.getElementById('btn-cancel-edit');
+const btnSubmitEdit = document.getElementById('btn-submit-edit');
+const editSessionIdHidden = document.getElementById('edit-session-id-hidden');
+const editMosqueNameInput = document.getElementById('edit-mosque-name');
+const editPrimaryLangSelect = document.getElementById('edit-primary-lang');
+const editSessionError = document.getElementById('edit-session-error');
+
+// Share Session Modal elements
+const modalShareSession = document.getElementById('modal-share-session');
+const btnCloseShareModal = document.getElementById('btn-close-share-modal');
+const shareSessionIdHidden = document.getElementById('share-session-id-hidden');
+const shareModalMosqueSub = document.getElementById('share-modal-mosque-sub');
+const shareStatusBanner = document.getElementById('share-status-banner');
+const shareStatusText = document.getElementById('share-status-text');
+const sharePasswordInput = document.getElementById('share-password-input');
+const btnToggleSharePwdVis = document.getElementById('btn-toggle-share-pwd-vis');
+const btnGenerateSharePwd = document.getElementById('btn-generate-share-pwd');
+const shareModalFeedback = document.getElementById('share-modal-feedback');
+const btnSaveSharePassword = document.getElementById('btn-save-share-password');
+const shareLinkSection = document.getElementById('share-link-section');
+const shareLinkDisplay = document.getElementById('share-link-display');
+const btnCopyShareLink = document.getElementById('btn-copy-share-link');
+const btnCopyShareBundle = document.getElementById('btn-copy-share-bundle');
+const shareDisableRow = document.getElementById('share-disable-row');
+const btnDisableSharing = document.getElementById('btn-disable-sharing');
+
+// Auth, Shared Session & Ephemeral Trial Session State
+let authMode = null; // 'admin' | 'session' | 'trial' | null
 let trialSessionId = null;
+let sharedSessionId = null;
+let sharedSessionMosqueName = null;
+let pendingSharedSessionInfo = null;
+let currentSessionMeta = null;
+let lastSavedSharePassword = null;
 let trialHeartbeatInterval = null;
 let trialCloseSent = false;
 
@@ -83,14 +132,27 @@ function getActiveAuthToken() {
   if (authMode === 'trial') {
     try { return sessionStorage.getItem('mosq_trial_token') || null; } catch (_) { return null; }
   }
+  if (authMode === 'session') {
+    try { return localStorage.getItem('mosq_shared_token') || null; } catch (_) { return null; }
+  }
   if (authMode === 'admin') {
     try { return localStorage.getItem('mosq_admin_token') || null; } catch (_) { return null; }
   }
   try {
-    return localStorage.getItem('mosq_admin_token') || sessionStorage.getItem('mosq_trial_token') || null;
+    return localStorage.getItem('mosq_admin_token')
+      || localStorage.getItem('mosq_shared_token')
+      || sessionStorage.getItem('mosq_trial_token')
+      || null;
   } catch (_) {
     return null;
   }
+}
+
+function clearSharedSessionStorage() {
+  try {
+    localStorage.removeItem('mosq_shared_token');
+    localStorage.removeItem('mosq_shared_session_id');
+  } catch (_) {}
 }
 
 // Automatically attach Authorization Bearer token to all same-origin /api/ requests from Admin/Trial console
@@ -107,7 +169,12 @@ window.fetch = function (input, init) {
         headers.set('Authorization', `Bearer ${token}`);
       }
       nextInit.headers = headers;
-      return _nativeFetch(input, nextInit);
+      return _nativeFetch(input, nextInit).then((res) => {
+        if (res.status === 401 && authMode === 'session' && !url.includes('/api/auth/')) {
+          handleSharedSessionRevoked('Session access expired or password was changed by the Master Admin.');
+        }
+        return res;
+      });
     }
   }
   return _nativeFetch(input, init);
@@ -144,21 +211,53 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-// ─── AUTHENTICATION & TEMPORARY TRIAL MODE ───
+// ─── AUTHENTICATION, SHARED SESSION ACCESS & TEMPORARY TRIAL MODE ───
+function updateHeaderShareButton() {
+  if (!btnHeaderShare) return;
+  const showShare = authMode === 'admin' && Boolean(currentSessionId);
+  btnHeaderShare.style.display = showShare ? 'inline-flex' : 'none';
+  if (showShare) {
+    const isShared = Boolean(currentSessionMeta && currentSessionMeta.shareEnabled);
+    btnHeaderShare.textContent = isShared ? '🔗 Shared ✓' : '🔗 Share Session';
+    btnHeaderShare.style.borderColor = isShared ? 'rgba(16, 185, 129, 0.65)' : 'rgba(148, 163, 184, 0.35)';
+    btnHeaderShare.style.background = isShared ? 'rgba(16, 185, 129, 0.16)' : '';
+    btnHeaderShare.style.color = isShared ? '#6ee7b7' : '';
+  }
+}
+
 function applyAuthModeUI() {
+  const isAdmin = authMode === 'admin';
   const isTrial = authMode === 'trial';
+  const isShared = authMode === 'session';
+
   if (trialModeBanner) {
     trialModeBanner.style.display = isTrial ? 'flex' : 'none';
   }
+  if (sharedModeBanner) {
+    sharedModeBanner.style.display = isShared ? 'flex' : 'none';
+    if (isShared && sharedModeBannerText) {
+      const mName = escapeHtml(sharedSessionMosqueName || (currentSessionMeta && currentSessionMeta.mosqueName) || 'Mosque Session');
+      sharedModeBannerText.innerHTML = `<strong>Shared Mosque Console (${mName}):</strong> You have full live pulpit, microphone, QR code &amp; TV controls for this mosque session.`;
+    }
+  }
   if (btnNavSessions) {
-    btnNavSessions.style.display = isTrial ? 'none' : (currentSessionId ? 'inline-flex' : 'none');
+    btnNavSessions.style.display = (isAdmin && currentSessionId) ? 'inline-flex' : 'none';
   }
   if (btnHeaderHistory) {
-    btnHeaderHistory.style.display = isTrial ? 'none' : 'inline-flex';
+    btnHeaderHistory.style.display = isAdmin ? 'inline-flex' : 'none';
   }
+  updateHeaderShareButton();
   if (btnLogout) {
-    btnLogout.textContent = isTrial ? '✕ Exit Trial' : '🔒 Lock';
-    btnLogout.title = isTrial ? 'End Temporary Session & Lock' : 'Lock Console';
+    if (isTrial) {
+      btnLogout.textContent = '✕ Exit Trial';
+      btnLogout.title = 'End Temporary Session & Lock';
+    } else if (isShared) {
+      btnLogout.textContent = '🔒 Sign Out';
+      btnLogout.title = 'Sign Out of Shared Mosque Session';
+    } else {
+      btnLogout.textContent = '🔒 Lock';
+      btnLogout.title = 'Lock Master Admin Console';
+    }
   }
 }
 
@@ -296,8 +395,19 @@ async function startTemporaryTrialSession() {
   return false;
 }
 
+async function fetchShareInfo(sessionId) {
+  if (!sessionId) return null;
+  try {
+    const res = await _nativeFetch(`/api/session/${encodeURIComponent(sessionId)}/share-info`);
+    if (res.ok) return await res.json();
+  } catch (_) {}
+  return null;
+}
+
 async function checkAuth() {
-  // 1. Check full Admin token first (persistent in localStorage)
+  const isExplicitSharedUrl = urlParams.get('shared') === '1';
+
+  // 1. Check full Master Admin token first (persistent in localStorage)
   let adminToken = null;
   try { adminToken = localStorage.getItem('mosq_admin_token'); } catch (_) {}
   if (adminToken) {
@@ -310,6 +420,7 @@ async function checkAuth() {
         if (data.authenticated && data.role === 'admin') {
           authMode = 'admin';
           trialSessionId = null;
+          sharedSessionId = null;
           clearTrialStorage();
           applyAuthModeUI();
           hideAuthModal();
@@ -320,64 +431,262 @@ async function checkAuth() {
     try { localStorage.removeItem('mosq_admin_token'); } catch (_) {}
   }
 
-  // 2. Check tab-scoped temporary trial token in sessionStorage
-  let trialToken = null;
-  let storedTrialSid = null;
+  // 2. Check Shared Mosque Session token (persistent in localStorage, revoked instantly if password changes)
+  let sharedToken = null;
+  let storedSharedSid = null;
   try {
-    trialToken = sessionStorage.getItem('mosq_trial_token');
-    storedTrialSid = sessionStorage.getItem('mosq_trial_session_id');
+    sharedToken = localStorage.getItem('mosq_shared_token');
+    storedSharedSid = localStorage.getItem('mosq_shared_session_id');
   } catch (_) {}
-  if (trialToken && storedTrialSid) {
-    try {
-      const res = await _nativeFetch('/api/auth/verify', {
-        headers: { 'Authorization': `Bearer ${trialToken}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.authenticated && data.role === 'trial' && data.sessionId) {
-          authMode = 'trial';
-          trialSessionId = data.sessionId;
-          currentSessionId = data.sessionId;
-          trialCloseSent = false;
-          applyAuthModeUI();
-          startTrialHeartbeat(data.sessionId);
-          hideAuthModal();
-          return true;
+  if (sharedToken && storedSharedSid) {
+    const matchesRequestedSession = !currentSessionId || currentSessionId === storedSharedSid;
+    if (matchesRequestedSession) {
+      try {
+        const res = await _nativeFetch('/api/auth/verify', {
+          headers: { 'Authorization': `Bearer ${sharedToken}` }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.authenticated && data.role === 'session' && data.sessionId) {
+            authMode = 'session';
+            sharedSessionId = data.sessionId;
+            sharedSessionMosqueName = data.mosqueName || null;
+            currentSessionId = data.sessionId;
+            applyAuthModeUI();
+            hideAuthModal();
+            return true;
+          }
         }
-      }
-    } catch (_) {}
-    clearTrialStorage();
+      } catch (_) {}
+      clearSharedSessionStorage();
+    }
   }
 
-  // 3. Direct "?try=1" entry from landing page launches an ephemeral trial session immediately
+  // 3. Check tab-scoped temporary trial token in sessionStorage (skip when opening an explicit shared link)
+  if (!isExplicitSharedUrl) {
+    let trialToken = null;
+    let storedTrialSid = null;
+    try {
+      trialToken = sessionStorage.getItem('mosq_trial_token');
+      storedTrialSid = sessionStorage.getItem('mosq_trial_session_id');
+    } catch (_) {}
+    if (trialToken && storedTrialSid) {
+      try {
+        const res = await _nativeFetch('/api/auth/verify', {
+          headers: { 'Authorization': `Bearer ${trialToken}` }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.authenticated && data.role === 'trial' && data.sessionId) {
+            authMode = 'trial';
+            trialSessionId = data.sessionId;
+            currentSessionId = data.sessionId;
+            trialCloseSent = false;
+            applyAuthModeUI();
+            startTrialHeartbeat(data.sessionId);
+            hideAuthModal();
+            return true;
+          }
+        }
+      } catch (_) {}
+      clearTrialStorage();
+    }
+  }
+
+  // 4. Direct "?try=1" entry from landing page launches an ephemeral trial session immediately
   if (urlParams.get('try') === '1') {
     const launched = await startTemporaryTrialSession();
     if (launched) return 'launched';
   }
 
+  // 5. If opening a specific session link, check whether per-session password sharing is enabled
   authMode = null;
   trialSessionId = null;
-  showAuthModal();
+  sharedSessionId = null;
+  if (currentSessionId) {
+    const shareInfo = await fetchShareInfo(currentSessionId);
+    if (shareInfo && shareInfo.exists && shareInfo.shareEnabled) {
+      pendingSharedSessionInfo = shareInfo;
+      showAuthModal({ mode: 'shared', info: shareInfo });
+      return false;
+    }
+    if (isExplicitSharedUrl) {
+      pendingSharedSessionInfo = null;
+      showAuthModal({
+        mode: 'master',
+        notice: (shareInfo && shareInfo.exists)
+          ? `Sharing is currently disabled for "${shareInfo.mosqueName}". Ask your Master Admin to enable sharing or sign in with the Master Passcode.`
+          : 'This shared session link is invalid or the session no longer exists.'
+      });
+      return false;
+    }
+  }
+
+  pendingSharedSessionInfo = null;
+  showAuthModal({ mode: 'master' });
   return false;
 }
 
-function showAuthModal() {
+function showAuthModal(options = {}) {
+  const mode = options.mode || (pendingSharedSessionInfo && pendingSharedSessionInfo.shareEnabled ? 'shared' : 'master');
+  const info = options.info || pendingSharedSessionInfo;
   if (viewSessionsList) viewSessionsList.style.display = 'none';
   if (viewSessionConsole) viewSessionConsole.style.display = 'none';
   if (authModal) authModal.style.display = 'flex';
-  if (adminPinInput) setTimeout(() => adminPinInput.focus(), 100);
+  if (authErrorMsg) authErrorMsg.style.display = 'none';
+  if (sharedAuthErrorMsg) sharedAuthErrorMsg.style.display = 'none';
+  if (authNoticeMsg) {
+    if (options.notice) {
+      authNoticeMsg.textContent = options.notice;
+      authNoticeMsg.style.display = 'block';
+    } else {
+      authNoticeMsg.style.display = 'none';
+    }
+  }
+
+  if (mode === 'shared' && info && info.sessionId) {
+    if (authModalTitle) authModalTitle.textContent = 'Shared Mosque Console';
+    if (authModalSubtitle) authModalSubtitle.textContent = 'Enter the session password shared by your Master Admin to open this pulpit console.';
+    if (sharedAuthMosqueName) sharedAuthMosqueName.textContent = info.mosqueName || info.sessionId;
+    if (sharedAuthForm) sharedAuthForm.style.display = 'block';
+    if (authForm) authForm.style.display = 'none';
+    if (options.error && sharedAuthErrorMsg) {
+      sharedAuthErrorMsg.textContent = options.error;
+      sharedAuthErrorMsg.style.display = 'block';
+    }
+    if (sessionPasswordInput) setTimeout(() => sessionPasswordInput.focus(), 100);
+  } else {
+    if (authModalTitle) authModalTitle.textContent = 'Imam & Admin Access';
+    if (authModalSubtitle) authModalSubtitle.textContent = 'Pulpit controls, mosque sessions, and live broadcasting are authentication-locked.';
+    if (sharedAuthForm) sharedAuthForm.style.display = 'none';
+    if (authForm) authForm.style.display = 'block';
+    if (btnSwitchToSharedWrap) {
+      btnSwitchToSharedWrap.style.display = (info && info.shareEnabled) ? 'block' : 'none';
+    }
+    if (options.error && authErrorMsg) {
+      authErrorMsg.textContent = options.error;
+      authErrorMsg.style.display = 'block';
+    }
+    if (adminPinInput) setTimeout(() => adminPinInput.focus(), 100);
+  }
 }
 
 function hideAuthModal() {
   if (authModal) authModal.style.display = 'none';
   if (authErrorMsg) authErrorMsg.style.display = 'none';
+  if (sharedAuthErrorMsg) sharedAuthErrorMsg.style.display = 'none';
+  if (authNoticeMsg) authNoticeMsg.style.display = 'none';
+}
+
+async function handleSharedSessionRevoked(message) {
+  stopMicrophone();
+  if (ws) {
+    try { ws.onclose = null; ws.close(); } catch (_) {}
+    ws = null;
+  }
+  const sid = sharedSessionId || currentSessionId;
+  clearSharedSessionStorage();
+  authMode = null;
+  sharedSessionId = null;
+  const info = sid ? await fetchShareInfo(sid) : null;
+  if (info && info.exists && info.shareEnabled) {
+    pendingSharedSessionInfo = info;
+    showAuthModal({
+      mode: 'shared',
+      info,
+      error: message || 'Session password was updated by the Master Admin. Please enter the new password.'
+    });
+  } else {
+    pendingSharedSessionInfo = null;
+    showAuthModal({
+      mode: 'master',
+      notice: message || 'Shared access for this session was disabled by the Master Admin.'
+    });
+  }
+}
+
+if (btnSwitchToMasterAuth) {
+  btnSwitchToMasterAuth.addEventListener('click', () => {
+    showAuthModal({ mode: 'master', info: pendingSharedSessionInfo });
+  });
+}
+
+if (btnSwitchToSharedAuth) {
+  btnSwitchToSharedAuth.addEventListener('click', () => {
+    if (pendingSharedSessionInfo && pendingSharedSessionInfo.shareEnabled) {
+      showAuthModal({ mode: 'shared', info: pendingSharedSessionInfo });
+    }
+  });
+}
+
+if (btnSubmitSessionAuth) {
+  btnSubmitSessionAuth.addEventListener('click', async () => {
+    const targetSid = (pendingSharedSessionInfo && pendingSharedSessionInfo.sessionId) || currentSessionId;
+    const password = sessionPasswordInput ? sessionPasswordInput.value : '';
+    if (!password) {
+      if (sharedAuthErrorMsg) {
+        sharedAuthErrorMsg.textContent = 'Please enter the session password.';
+        sharedAuthErrorMsg.style.display = 'block';
+      }
+      return;
+    }
+    btnSubmitSessionAuth.disabled = true;
+    btnSubmitSessionAuth.textContent = '⏳ Unlocking Console...';
+    if (sharedAuthErrorMsg) sharedAuthErrorMsg.style.display = 'none';
+    try {
+      const res = await _nativeFetch('/api/auth/session-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: targetSid, password })
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.token && data.sessionId) {
+        try {
+          localStorage.setItem('mosq_shared_token', data.token);
+          localStorage.setItem('mosq_shared_session_id', data.sessionId);
+        } catch (_) {}
+        clearTrialStorage();
+        authMode = 'session';
+        sharedSessionId = data.sessionId;
+        sharedSessionMosqueName = data.mosqueName || null;
+        currentSessionId = data.sessionId;
+        trialSessionId = null;
+        if (sessionPasswordInput) sessionPasswordInput.value = '';
+        applyAuthModeUI();
+        hideAuthModal();
+        await initPostAuth();
+      } else {
+        if (sharedAuthErrorMsg) {
+          sharedAuthErrorMsg.textContent = data.error || 'Incorrect session password.';
+          sharedAuthErrorMsg.style.display = 'block';
+        }
+      }
+    } catch (e) {
+      if (sharedAuthErrorMsg) {
+        sharedAuthErrorMsg.textContent = 'Connection error: ' + e.message;
+        sharedAuthErrorMsg.style.display = 'block';
+      }
+    } finally {
+      btnSubmitSessionAuth.disabled = false;
+      btnSubmitSessionAuth.textContent = '🔓 Open Mosque Console';
+    }
+  });
+}
+
+if (sessionPasswordInput) {
+  sessionPasswordInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (btnSubmitSessionAuth) btnSubmitSessionAuth.click();
+    }
+  });
 }
 
 if (btnSubmitAuth) {
   btnSubmitAuth.addEventListener('click', async () => {
     const pin = adminPinInput ? adminPinInput.value : '';
     if (!pin) {
-      authErrorMsg.textContent = 'Please enter the Imam / Admin Passcode.';
+      authErrorMsg.textContent = 'Please enter the Master Admin Passcode.';
       authErrorMsg.style.display = 'block';
       return;
     }
@@ -391,14 +700,16 @@ if (btnSubmitAuth) {
       if (res.ok && data.success) {
         localStorage.setItem('mosq_admin_token', data.token);
         clearTrialStorage();
+        clearSharedSessionStorage();
         authMode = 'admin';
         trialSessionId = null;
+        sharedSessionId = null;
         if (adminPinInput) adminPinInput.value = '';
         applyAuthModeUI();
         hideAuthModal();
         await initPostAuth();
       } else {
-        authErrorMsg.textContent = data.error || 'Incorrect Imam Passcode.';
+        authErrorMsg.textContent = data.error || 'Incorrect Admin Passcode.';
         authErrorMsg.style.display = 'block';
       }
     } catch (e) {
@@ -430,7 +741,7 @@ if (adminPinInput) {
 }
 
 if (btnLogout) {
-  btnLogout.addEventListener('click', () => {
+  btnLogout.addEventListener('click', async () => {
     if (authMode === 'trial') {
       exitTrialSession();
       return;
@@ -440,9 +751,24 @@ if (btnLogout) {
       try { ws.onclose = null; ws.close(); } catch (_) {}
       ws = null;
     }
+    if (authMode === 'session') {
+      const sid = sharedSessionId || currentSessionId;
+      clearSharedSessionStorage();
+      authMode = null;
+      sharedSessionId = null;
+      const info = sid ? await fetchShareInfo(sid) : null;
+      if (info && info.exists && info.shareEnabled) {
+        pendingSharedSessionInfo = info;
+        showAuthModal({ mode: 'shared', info });
+      } else {
+        pendingSharedSessionInfo = null;
+        showAuthModal({ mode: 'master' });
+      }
+      return;
+    }
     localStorage.removeItem('mosq_admin_token');
     authMode = null;
-    showAuthModal();
+    showAuthModal({ mode: 'master' });
   });
 }
 
@@ -451,25 +777,29 @@ function setupViewRouting() {
   applyAuthModeUI();
   if (authMode === 'trial' && trialSessionId) {
     currentSessionId = trialSessionId;
+  } else if (authMode === 'session' && sharedSessionId) {
+    currentSessionId = sharedSessionId;
   }
-  if (!currentSessionId) {
-    // Show Sessions Management View
+  if (!currentSessionId && authMode === 'admin') {
+    // Show Sessions Management View (Master Admin only)
     if (viewSessionsList) viewSessionsList.style.display = 'block';
     if (viewSessionConsole) viewSessionConsole.style.display = 'none';
     if (btnNavSessions) btnNavSessions.style.display = 'none';
+    updateHeaderShareButton();
     mosqueTitle.textContent = 'Mishkah AI — Mosque Sessions';
     mosqueSubtitle.textContent = 'Multi-Mosque Live Khutbah Manager';
     loadAllSessionsList();
-  } else {
+  } else if (currentSessionId) {
     // Show Console View for specific session
     if (viewSessionsList) viewSessionsList.style.display = 'none';
     if (viewSessionConsole) viewSessionConsole.style.display = 'block';
-    if (btnNavSessions && authMode !== 'trial') {
+    if (btnNavSessions && authMode === 'admin') {
       btnNavSessions.style.display = 'inline-flex';
       btnNavSessions.onclick = () => {
         window.location.href = '/admin.html';
       };
     }
+    updateHeaderShareButton();
     initConsoleSession(currentSessionId);
   }
 }
@@ -504,14 +834,21 @@ async function loadAllSessionsList() {
       };
       const badgeInfo = statusMap[sess.status] || statusMap.idle;
 
+      const shareBadgeHtml = sess.shareEnabled
+        ? `<span class="badge-status active" style="background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.4); color: #7dd3fc;">🔗 SHARED</span>`
+        : '';
+
       card.innerHTML = `
         <div>
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-            <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff;">${sess.mosqueName}</h3>
-            <span class="badge-status ${badgeInfo.class}">${badgeInfo.text}</span>
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.4rem; margin-bottom: 0.5rem;">
+            <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff;">${escapeHtml(sess.mosqueName)}</h3>
+            <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end;">
+              ${shareBadgeHtml}
+              <span class="badge-status ${badgeInfo.class}">${badgeInfo.text}</span>
+            </div>
           </div>
           <div style="font-size: 0.8rem; color: #94a3b8; font-family: monospace; margin-bottom: 0.75rem;">
-            ID: ${sess.id}
+            ID: ${escapeHtml(sess.id)}
           </div>
           <div style="display: flex; gap: 1rem; font-size: 0.82rem; color: var(--text-secondary);">
             <span>👥 <strong>${stats.totalAttendees}</strong> Listeners</span>
@@ -523,21 +860,47 @@ async function loadAllSessionsList() {
           <a href="/admin.html?session=${encodeURIComponent(sess.id)}" class="btn btn-primary" style="flex: 1 1 100%; text-align: center; font-size: 0.84rem; padding: 0.48rem;">
             🎙️ Open Pulpit Console →
           </a>
-          <button type="button" class="btn btn-secondary btn-show-session-history" data-session-id="${sess.id}" data-mosque-name="${sess.mosqueName}" style="flex: 1; font-size: 0.82rem; padding: 0.45rem;">
+          <button type="button" class="btn btn-secondary btn-share-session" data-session-id="${escapeHtml(sess.id)}" data-mosque-name="${escapeHtml(sess.mosqueName)}" data-share-enabled="${sess.shareEnabled ? '1' : '0'}" style="flex: 1; font-size: 0.82rem; padding: 0.45rem; ${sess.shareEnabled ? 'border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7;' : ''}">
+            ${sess.shareEnabled ? '🔗 Shared ✓' : '🔗 Share'}
+          </button>
+          <button type="button" class="btn btn-secondary btn-edit-session" data-session-id="${escapeHtml(sess.id)}" data-mosque-name="${escapeHtml(sess.mosqueName)}" data-lang="${escapeHtml(sess.primaryLanguage || 'en')}" style="flex: 1; font-size: 0.82rem; padding: 0.45rem;">
+            ✏️ Edit
+          </button>
+          <button type="button" class="btn btn-secondary btn-show-session-history" data-session-id="${escapeHtml(sess.id)}" data-mosque-name="${escapeHtml(sess.mosqueName)}" style="flex: 1; font-size: 0.82rem; padding: 0.45rem;">
             📜 History (${sess.historyCount || 0})
           </button>
-          <button type="button" class="btn btn-secondary btn-show-session-qr" data-session-id="${sess.id}" data-mosque-name="${sess.mosqueName}" data-lang="${sess.primaryLanguage || 'en'}" style="flex: 1; font-size: 0.82rem; padding: 0.45rem;">
+          <button type="button" class="btn btn-secondary btn-show-session-qr" data-session-id="${escapeHtml(sess.id)}" data-mosque-name="${escapeHtml(sess.mosqueName)}" data-lang="${escapeHtml(sess.primaryLanguage || 'en')}" style="flex: 1; font-size: 0.82rem; padding: 0.45rem;">
             📱 QR Code
           </button>
           <a href="/display.html?session=${encodeURIComponent(sess.id)}" target="_blank" class="btn btn-secondary" style="flex: 1; font-size: 0.82rem; padding: 0.45rem;">
             📺 TV Display ↗
           </a>
-          <button type="button" class="btn btn-danger btn-delete-session" data-session-id="${sess.id}" data-mosque-name="${sess.mosqueName}" style="flex: 1 1 100%; font-size: 0.8rem; padding: 0.42rem; display: flex; align-items: center; justify-content: center; gap: 0.35rem; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; cursor: pointer; transition: all 0.2s;">
+          <button type="button" class="btn btn-danger btn-delete-session" data-session-id="${escapeHtml(sess.id)}" data-mosque-name="${escapeHtml(sess.mosqueName)}" style="flex: 1 1 100%; font-size: 0.8rem; padding: 0.42rem; display: flex; align-items: center; justify-content: center; gap: 0.35rem; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; cursor: pointer; transition: all 0.2s;">
             🗑️ Delete Session
           </button>
         </div>
       `;
       sessionsGridContainer.appendChild(card);
+    });
+
+    // Wire up Share Session buttons
+    document.querySelectorAll('.btn-share-session').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const sid = e.currentTarget.getAttribute('data-session-id');
+        const mname = e.currentTarget.getAttribute('data-mosque-name');
+        const enabled = e.currentTarget.getAttribute('data-share-enabled') === '1';
+        openShareSessionModal(sid, mname, enabled);
+      });
+    });
+
+    // Wire up Edit Session buttons
+    document.querySelectorAll('.btn-edit-session').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const sid = e.currentTarget.getAttribute('data-session-id');
+        const mname = e.currentTarget.getAttribute('data-mosque-name');
+        const lang = e.currentTarget.getAttribute('data-lang') || 'en';
+        openEditSessionModal(sid, mname, lang);
+      });
     });
 
     // Wire up Session History buttons
@@ -612,6 +975,279 @@ function openQrModal(sessionId, mosqueName, lang = 'en') {
 if (btnCloseQrModal) {
   btnCloseQrModal.addEventListener('click', () => {
     if (modalQrPreview) modalQrPreview.style.display = 'none';
+  });
+}
+
+// ─── EDIT MOSQUE SESSION MODAL (Master Admin Only) ───
+function openEditSessionModal(sessionId, mosqueName, primaryLanguage = 'en') {
+  if (!modalEditSession) return;
+  if (editSessionIdHidden) editSessionIdHidden.value = sessionId || '';
+  if (editMosqueNameInput) editMosqueNameInput.value = mosqueName || '';
+  if (editPrimaryLangSelect) editPrimaryLangSelect.value = primaryLanguage || 'en';
+  if (editSessionError) editSessionError.style.display = 'none';
+  modalEditSession.style.display = 'flex';
+  if (editMosqueNameInput) setTimeout(() => editMosqueNameInput.focus(), 80);
+}
+
+function closeEditSessionModal() {
+  if (modalEditSession) modalEditSession.style.display = 'none';
+}
+
+if (btnCloseEditModal) btnCloseEditModal.addEventListener('click', closeEditSessionModal);
+if (btnCancelEdit) btnCancelEdit.addEventListener('click', closeEditSessionModal);
+
+if (btnSubmitEdit) {
+  btnSubmitEdit.addEventListener('click', async () => {
+    const sid = editSessionIdHidden ? editSessionIdHidden.value.trim() : '';
+    const mName = editMosqueNameInput ? editMosqueNameInput.value.trim() : '';
+    const lang = editPrimaryLangSelect ? editPrimaryLangSelect.value : 'en';
+    if (!sid || !mName) {
+      if (editSessionError) {
+        editSessionError.textContent = 'Please enter a Mosque / Center Name.';
+        editSessionError.style.display = 'block';
+      }
+      return;
+    }
+    btnSubmitEdit.disabled = true;
+    btnSubmitEdit.textContent = '⏳ Saving...';
+    if (editSessionError) editSessionError.style.display = 'none';
+    try {
+      const res = await fetch(`/api/session/${encodeURIComponent(sid)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mosqueName: mName, primaryLanguage: lang })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        closeEditSessionModal();
+        if (currentSessionId && currentSessionId === sid && mosqueTitle) {
+          mosqueTitle.textContent = `${data.session.mosqueName} — Pulpit Console`;
+          if (currentSessionMeta) {
+            currentSessionMeta.mosqueName = data.session.mosqueName;
+            currentSessionMeta.primaryLanguage = data.session.primaryLanguage;
+          }
+        } else {
+          await loadAllSessionsList();
+        }
+      } else if (editSessionError) {
+        editSessionError.textContent = data.error || 'Could not update session.';
+        editSessionError.style.display = 'block';
+      }
+    } catch (err) {
+      if (editSessionError) {
+        editSessionError.textContent = 'Error updating session: ' + err.message;
+        editSessionError.style.display = 'block';
+      }
+    } finally {
+      btnSubmitEdit.disabled = false;
+      btnSubmitEdit.textContent = '💾 Save Changes';
+    }
+  });
+}
+
+// ─── SHARE SESSION CONSOLE MODAL (Master Admin Only) ───
+function getShareConsoleUrl(sessionId) {
+  return `${window.location.origin}/admin.html?session=${encodeURIComponent(sessionId)}&shared=1`;
+}
+
+function setShareModalFeedback(message, isError = false) {
+  if (!shareModalFeedback) return;
+  if (!message) {
+    shareModalFeedback.style.display = 'none';
+    return;
+  }
+  shareModalFeedback.textContent = message;
+  shareModalFeedback.style.display = 'block';
+  shareModalFeedback.style.background = isError ? 'rgba(239, 68, 68, 0.14)' : 'rgba(16, 185, 129, 0.16)';
+  shareModalFeedback.style.border = isError ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid rgba(16, 185, 129, 0.4)';
+  shareModalFeedback.style.color = isError ? '#fca5a5' : '#6ee7b7';
+}
+
+function renderShareModalState(sessionId, mosqueName, shareEnabled, savedPlainPassword = null) {
+  if (shareSessionIdHidden) shareSessionIdHidden.value = sessionId || '';
+  if (shareModalMosqueSub) {
+    shareModalMosqueSub.textContent = `${mosqueName || sessionId} (${sessionId})`;
+  }
+  lastSavedSharePassword = savedPlainPassword;
+
+  if (shareEnabled) {
+    if (shareStatusBanner) {
+      shareStatusBanner.style.background = 'rgba(16, 185, 129, 0.14)';
+      shareStatusBanner.style.borderColor = 'rgba(16, 185, 129, 0.42)';
+      shareStatusBanner.style.color = '#6ee7b7';
+    }
+    if (shareStatusText) shareStatusText.textContent = '✅ Sharing Active (Password Protected) — Ready to hand over to the Imam.';
+    if (btnSaveSharePassword) btnSaveSharePassword.textContent = '🔐 Update Session Password';
+    const shareUrl = getShareConsoleUrl(sessionId);
+    if (shareLinkDisplay) shareLinkDisplay.textContent = shareUrl;
+    if (shareLinkSection) shareLinkSection.style.display = 'block';
+    if (shareDisableRow) shareDisableRow.style.display = 'flex';
+    if (btnCopyShareBundle) {
+      btnCopyShareBundle.style.display = savedPlainPassword ? 'inline-flex' : 'none';
+    }
+  } else {
+    if (shareStatusBanner) {
+      shareStatusBanner.style.background = 'rgba(148, 163, 184, 0.12)';
+      shareStatusBanner.style.borderColor = 'rgba(148, 163, 184, 0.28)';
+      shareStatusBanner.style.color = '#cbd5e1';
+    }
+    if (shareStatusText) shareStatusText.textContent = '🔒 Sharing is currently disabled. Set a password below to generate a link.';
+    if (btnSaveSharePassword) btnSaveSharePassword.textContent = '🔐 Save Password & Enable Share Link';
+    if (shareLinkSection) shareLinkSection.style.display = 'none';
+    if (shareDisableRow) shareDisableRow.style.display = 'none';
+    if (btnCopyShareBundle) btnCopyShareBundle.style.display = 'none';
+  }
+}
+
+async function openShareSessionModal(sessionId, mosqueName, shareEnabled = false) {
+  if (!modalShareSession || authMode !== 'admin') return;
+  if (sharePasswordInput) {
+    sharePasswordInput.value = '';
+    sharePasswordInput.type = 'password';
+  }
+  setShareModalFeedback('');
+  renderShareModalState(sessionId, mosqueName, Boolean(shareEnabled), null);
+  modalShareSession.style.display = 'flex';
+
+  // Refresh latest state from server so status is always accurate
+  const info = await fetchShareInfo(sessionId);
+  if (info && info.exists) {
+    renderShareModalState(info.sessionId, info.mosqueName || mosqueName, Boolean(info.shareEnabled), null);
+  }
+  if (sharePasswordInput) setTimeout(() => sharePasswordInput.focus(), 80);
+}
+
+function closeShareSessionModal() {
+  if (modalShareSession) modalShareSession.style.display = 'none';
+  lastSavedSharePassword = null;
+}
+
+if (btnCloseShareModal) btnCloseShareModal.addEventListener('click', closeShareSessionModal);
+
+if (btnHeaderShare) {
+  btnHeaderShare.addEventListener('click', () => {
+    if (authMode !== 'admin' || !currentSessionId) return;
+    const mName = (currentSessionMeta && currentSessionMeta.mosqueName) || currentSessionId;
+    const enabled = Boolean(currentSessionMeta && currentSessionMeta.shareEnabled);
+    openShareSessionModal(currentSessionId, mName, enabled);
+  });
+}
+
+if (btnToggleSharePwdVis && sharePasswordInput) {
+  btnToggleSharePwdVis.addEventListener('click', () => {
+    const isHidden = sharePasswordInput.type === 'password';
+    sharePasswordInput.type = isHidden ? 'text' : 'password';
+    btnToggleSharePwdVis.textContent = isHidden ? '🙈' : '👁️';
+  });
+}
+
+if (btnGenerateSharePwd && sharePasswordInput) {
+  btnGenerateSharePwd.addEventListener('click', () => {
+    const words = ['noor', 'masjid', 'salam', 'huda', 'badr', 'falah', 'khutbah', 'rahma'];
+    const word = words[Math.floor(Math.random() * words.length)];
+    const digits = String(Math.floor(1000 + Math.random() * 9000));
+    sharePasswordInput.value = `${word}-${digits}`;
+    sharePasswordInput.type = 'text';
+    if (btnToggleSharePwdVis) btnToggleSharePwdVis.textContent = '🙈';
+  });
+}
+
+if (btnSaveSharePassword) {
+  btnSaveSharePassword.addEventListener('click', async () => {
+    const sid = shareSessionIdHidden ? shareSessionIdHidden.value.trim() : '';
+    const pwd = sharePasswordInput ? sharePasswordInput.value.trim() : '';
+    if (!sid) return;
+    if (pwd.length < 4) {
+      setShareModalFeedback('Please enter a session password with at least 4 characters.', true);
+      return;
+    }
+    btnSaveSharePassword.disabled = true;
+    btnSaveSharePassword.textContent = '⏳ Saving Password...';
+    setShareModalFeedback('');
+    try {
+      const res = await fetch(`/api/session/${encodeURIComponent(sid)}/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true, password: pwd })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (currentSessionMeta && currentSessionMeta.id === sid) {
+          currentSessionMeta.shareEnabled = true;
+          updateHeaderShareButton();
+        }
+        renderShareModalState(sid, data.mosqueName, true, pwd);
+        setShareModalFeedback('✅ Password saved! Share the link & password below with the Imam.', false);
+        if (!currentSessionId) loadAllSessionsList();
+      } else {
+        setShareModalFeedback(data.error || 'Could not save share password.', true);
+      }
+    } catch (err) {
+      setShareModalFeedback('Connection error: ' + err.message, true);
+    } finally {
+      btnSaveSharePassword.disabled = false;
+      if (btnSaveSharePassword.textContent.includes('Saving')) {
+        btnSaveSharePassword.textContent = '🔐 Update Session Password';
+      }
+    }
+  });
+}
+
+if (btnCopyShareLink) {
+  btnCopyShareLink.addEventListener('click', () => {
+    const url = shareLinkDisplay ? shareLinkDisplay.textContent.trim() : '';
+    if (!url) return;
+    navigator.clipboard.writeText(url).then(() => {
+      btnCopyShareLink.textContent = '✅ Link Copied!';
+      setTimeout(() => { btnCopyShareLink.textContent = '📋 Copy Link'; }, 2000);
+    }).catch(() => {});
+  });
+}
+
+if (btnCopyShareBundle) {
+  btnCopyShareBundle.addEventListener('click', () => {
+    const url = shareLinkDisplay ? shareLinkDisplay.textContent.trim() : '';
+    const sub = shareModalMosqueSub ? shareModalMosqueSub.textContent.trim() : 'Mosque Session';
+    if (!url || !lastSavedSharePassword) return;
+    const bundle = `Mishkah AI — Shared Mosque Console\nSession: ${sub}\nConsole Link: ${url}\nPassword: ${lastSavedSharePassword}`;
+    navigator.clipboard.writeText(bundle).then(() => {
+      btnCopyShareBundle.textContent = '✅ Copied Both!';
+      setTimeout(() => { btnCopyShareBundle.textContent = '📋 Copy Link + Password'; }, 2200);
+    }).catch(() => {});
+  });
+}
+
+if (btnDisableSharing) {
+  btnDisableSharing.addEventListener('click', async () => {
+    const sid = shareSessionIdHidden ? shareSessionIdHidden.value.trim() : '';
+    if (!sid) return;
+    const ok = confirm('Disable sharing for this session?\nAnyone currently logged in with the shared password will be signed out immediately.');
+    if (!ok) return;
+    btnDisableSharing.disabled = true;
+    try {
+      const res = await fetch(`/api/session/${encodeURIComponent(sid)}/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: false })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (currentSessionMeta && currentSessionMeta.id === sid) {
+          currentSessionMeta.shareEnabled = false;
+          updateHeaderShareButton();
+        }
+        if (sharePasswordInput) sharePasswordInput.value = '';
+        renderShareModalState(sid, data.mosqueName, false, null);
+        setShareModalFeedback('Sharing disabled and all shared access revoked.', false);
+        if (!currentSessionId) loadAllSessionsList();
+      } else {
+        setShareModalFeedback(data.error || 'Failed to disable sharing.', true);
+      }
+    } catch (err) {
+      setShareModalFeedback('Connection error: ' + err.message, true);
+    } finally {
+      btnDisableSharing.disabled = false;
+    }
   });
 }
 
@@ -1676,7 +2312,11 @@ async function initConsoleSession(sessionId) {
         trialSessionId = null;
         currentSessionId = null;
         try { window.history.replaceState({}, '', '/admin.html'); } catch (_) {}
-        showAuthModal();
+        showAuthModal({ mode: 'master' });
+        return;
+      }
+      if (authMode === 'session') {
+        await handleSharedSessionRevoked('This mosque session no longer exists.');
         return;
       }
       window.location.href = '/admin.html';
@@ -1684,6 +2324,16 @@ async function initConsoleSession(sessionId) {
     }
     if (res.ok) {
       const data = await res.json();
+      currentSessionMeta = {
+        id: data.id || sessionId,
+        mosqueName: data.mosqueName,
+        primaryLanguage: data.primaryLanguage || 'en',
+        shareEnabled: Boolean(data.shareEnabled)
+      };
+      if (authMode === 'session') {
+        sharedSessionMosqueName = data.mosqueName;
+      }
+      applyAuthModeUI();
       mosqueTitle.textContent = `${data.mosqueName} — Pulpit Console`;
       if (data.status === 'active') setSessionActive(data.startedAt);
       else if (data.status === 'paused') setSessionPaused();
@@ -1737,6 +2387,20 @@ function startAdminStatsSync() {
       if (res.ok) {
         const data = await res.json();
         if (data.stats) updateStatsDisplay(data.stats);
+        if (authMode === 'session' && !data.shareEnabled) {
+          await handleSharedSessionRevoked('Shared access for this session was disabled by the Master Admin.');
+          return;
+        }
+        if (data.mosqueName && mosqueTitle) {
+          mosqueTitle.textContent = `${data.mosqueName} — Pulpit Console`;
+          if (currentSessionMeta) {
+            currentSessionMeta.mosqueName = data.mosqueName;
+            currentSessionMeta.shareEnabled = Boolean(data.shareEnabled);
+            updateHeaderShareButton();
+          }
+        }
+      } else if (res.status === 404 && authMode === 'session') {
+        await handleSharedSessionRevoked('This mosque session was removed by the Master Admin.');
       }
     } catch (e) {}
   }, 3000);
@@ -1816,12 +2480,16 @@ function connectWebSocket(sessionId) {
     try {
       const data = JSON.parse(event.data);
       if (data.type === 'AUTH_REQUIRED') {
+        if (authMode === 'session') {
+          handleSharedSessionRevoked(data.error || 'Session access expired or password was changed by the Master Admin.');
+          return;
+        }
         stopMicrophone();
         stopTrialHeartbeat();
         if (authMode === 'trial') clearTrialStorage();
         else try { localStorage.removeItem('mosq_admin_token'); } catch (_) {}
         authMode = null;
-        showAuthModal();
+        showAuthModal({ mode: 'master' });
         return;
       }
       if (data.type === 'SESSION_STATUS') {
@@ -2433,13 +3101,23 @@ function initTvFontControls() {
 
   const slider = getTvFontSlider();
   if (slider) {
+    let sliderDebounceTimer = null;
     slider.addEventListener('input', (e) => {
       const scale = Number(e.target.value);
       const capacity = Math.max(4, Math.round(12 / (scale / 100)));
       syncTvFontSizeUI(scale, capacity);
+      if (sliderDebounceTimer) clearTimeout(sliderDebounceTimer);
+      sliderDebounceTimer = setTimeout(() => {
+        sliderDebounceTimer = null;
+        setTvFontSize(scale, capacity);
+      }, 150);
     });
 
     slider.addEventListener('change', (e) => {
+      if (sliderDebounceTimer) {
+        clearTimeout(sliderDebounceTimer);
+        sliderDebounceTimer = null;
+      }
       const scale = Number(e.target.value);
       const capacity = Math.max(4, Math.round(12 / (scale / 100)));
       setTvFontSize(scale, capacity);
