@@ -18,10 +18,78 @@ const CARTESIA_VOICE_MAP = {
   bn: '79a125e8-cd45-4c13-8a67-188112f4dd22'
 };
 
+// Cartesia Sonic-2 supported language codes
+const CARTESIA_LANG_MAP = {
+  en: 'en',
+  fr: 'fr',
+  zh: 'zh',
+  'zh-TW': 'zh',
+  tr: 'tr',
+  ar: 'ar',
+  ur: 'hi',
+  bn: 'hi',
+  id: 'en',
+  uz: 'en',
+  so: 'en'
+};
+
 class TTSService {
   constructor(apiKey) {
     const isPlaceholder = (k) => !k || k.includes('your_') || k.includes('placeholder') || k.trim() === '';
     this.apiKey = isPlaceholder(apiKey || process.env.CARTESIA_API_KEY) ? '' : (apiKey || process.env.CARTESIA_API_KEY);
+    this._mp3Queue = Promise.resolve();
+  }
+
+  /**
+   * Generates a compact, iOS/Android-universal MP3 speech buffer via Cartesia Sonic-2.
+   * Serialized through a single-flight queue to stay strictly under Cartesia concurrency limits.
+   * Returns null (never a synthetic tone) when Cartesia is unavailable.
+   */
+  generateMp3Buffer(text, language = 'en') {
+    if (!this.apiKey || !text || !text.trim()) return Promise.resolve(null);
+    const cleanText = text.trim().slice(0, 600);
+    const run = async () => {
+      try {
+        const voiceId = CARTESIA_VOICE_MAP[language] || CARTESIA_VOICE_MAP.en;
+        const cartesiaLang = CARTESIA_LANG_MAP[language] || 'en';
+        const response = await fetch('https://api.cartesia.ai/tts/bytes', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-API-Key': this.apiKey,
+            'Cartesia-Version': '2025-04-16'
+          },
+          body: JSON.stringify({
+            model_id: 'sonic-2',
+            transcript: cleanText,
+            language: cartesiaLang,
+            voice: {
+              mode: 'id',
+              id: voiceId
+            },
+            output_format: {
+              container: 'mp3',
+              sample_rate: 44100,
+              bit_rate: 128000
+            }
+          })
+        });
+        if (!response.ok) {
+          const errText = await response.text().catch(() => '');
+          console.warn(`[TTS MP3] Cartesia status ${response.status}: ${errText.slice(0, 120)}`);
+          return null;
+        }
+        const arrayBuffer = await response.arrayBuffer();
+        return Buffer.from(arrayBuffer);
+      } catch (err) {
+        console.warn(`[TTS MP3] Generation failed: ${err.message}`);
+        return null;
+      }
+    };
+
+    const next = this._mp3Queue.then(run, run);
+    this._mp3Queue = next.catch(() => null);
+    return next;
   }
 
   /**

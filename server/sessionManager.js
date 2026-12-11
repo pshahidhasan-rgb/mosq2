@@ -668,6 +668,7 @@ class SessionManager extends EventEmitter {
       return {
         original: orig,
         translation: trans,
+        reference: t.reference || null,
         timestamp: t.timestamp || new Date().toISOString()
       };
     });
@@ -1105,12 +1106,62 @@ class SessionManager extends EventEmitter {
   }
 
   /**
+   * Attaches an asynchronously verified Quran/Hadith reference to an already-broadcast transcript
+   * and broadcasts a lightweight REFERENCE_DETECTED patch to all clients in the session.
+   */
+  attachScriptureReference(sessionId, { seq = null, timestamp = null, reference = null } = {}) {
+    if (!sessionId || !reference) return null;
+    const actualId = this.getCanonicalId(sessionId);
+    const session = this.getSession(actualId);
+    if (!session || !Array.isArray(session.transcripts)) return null;
+
+    let entry = null;
+    if (seq !== null && seq !== undefined) {
+      entry = session.transcripts.find(t => t.seq === seq);
+    }
+    if (!entry && timestamp) {
+      entry = session.transcripts.find(t => t.timestamp === timestamp);
+    }
+    if (!entry) return null;
+
+    // Avoid redundant re-broadcasts if exact same reference is already attached
+    if (entry.reference && entry.reference.refId && entry.reference.refId === reference.refId) {
+      return entry;
+    }
+
+    entry.reference = reference;
+    if (!Array.isArray(session.detectedAyahs)) session.detectedAyahs = [];
+    session.detectedAyahs.push({
+      refId: reference.refId,
+      kind: reference.kind,
+      reference: reference.labels ? reference.labels.en : '',
+      labels: reference.labels || {},
+      seq: entry.seq || null,
+      timestamp: entry.timestamp || new Date().toISOString()
+    });
+    if (session.detectedAyahs.length > 100) {
+      session.detectedAyahs.shift();
+    }
+
+    this.broadcastToSession(actualId, {
+      type: 'REFERENCE_DETECTED',
+      sessionId: actualId,
+      seq: entry.seq || null,
+      timestamp: entry.timestamp || null,
+      reference
+    });
+
+    return entry;
+  }
+
+  /**
    * Broadcasts translated speech and audio to attendees tailored to their selected language
    */
   broadcastTranslations(sessionId, {
     arabicText,
     translations,
     ayahData,
+    reference = null,
     audioByLanguage = {},
     seq = null,
     timestamp = new Date().toISOString()
@@ -1124,6 +1175,7 @@ class SessionManager extends EventEmitter {
         arabic: arabicText,
         translations,
         ayah: ayahData || null,
+        reference: reference || null,
         timestamp
       };
       session.transcripts.push(storedEntry);

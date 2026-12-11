@@ -85,10 +85,66 @@ const compLiveBadge = document.querySelector('.comp-live-badge');
 const mobileSessionBanner = $('mobile-session-banner');
 const mobileSessionBannerText = $('mobile-session-banner-text');
 const btnToggleAudio = $('btn-toggle-audio');
+const btnClearSelection = $('btn-clear-selection');
 const playPauseIcon = $('play-pause-icon');
 const audioFreqBars = $('audio-freq-bars');
 const playerTitle = $('player-title');
 const playerSubtitle = $('player-subtitle');
+const selectionExplainPill = $('selection-explain-pill');
+const aiExplainModal = $('ai-explain-modal');
+const btnCloseAiModal = $('btn-close-ai-modal');
+const aiExplainTitle = $('ai-explain-title');
+const aiExplainRefSub = $('ai-explain-ref-sub');
+const aiExplainQuote = $('ai-explain-quote');
+const aiExplainBody = $('ai-explain-body');
+
+// Client-side commentary & open-drawer state
+const commentaryClientCache = new Map();  // `${refId}:${lang}` -> API response
+const simpleAiDrawerCache = new Map();    // `${segKey}:${lang}` -> API response
+const openExplainDrawers = new Set();     // seg.key values whose commentary drawer is currently expanded
+let activeSelectionPayload = null;        // { selectedText, segKey }
+
+const OPEN_BOOK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"/></svg>';
+
+function getLocalizedRefLabel(reference, lang = currentLanguage) {
+  if (!reference) return '';
+  if (reference.labels && reference.labels[lang]) return reference.labels[lang];
+  if (reference.labels && reference.labels.en) return reference.labels.en;
+  if (reference.reference) return reference.reference;
+  return '';
+}
+
+function getBookButtonLabel(kind, lang = currentLanguage) {
+  const map = {
+    en: { quran: 'Tafsir', hadith: 'Sharh' },
+    ar: { quran: 'تفسير', hadith: 'شرح' },
+    ur: { quran: 'تفسیر', hadith: 'شرح' },
+    bn: { quran: 'তাফসীর', hadith: 'ব্যাখ্যা' },
+    tr: { quran: 'Tefsir', hadith: 'Şerh' },
+    uz: { quran: 'Tafsir', hadith: 'Sharh' },
+    fr: { quran: 'Tafsir', hadith: 'Explication' },
+    zh: { quran: '注释', hadith: '讲解' },
+    'zh-TW': { quran: '註釋', hadith: '講解' },
+    id: { quran: 'Tafsir', hadith: 'Syarah' },
+    so: { quran: 'Tafsiir', hadith: 'Sharaxaad' }
+  };
+  const entry = map[lang] || map.en;
+  return kind === 'hadith' ? entry.hadith : entry.quran;
+}
+
+function setClassFlag(el, cls, active) {
+  if (!el) return;
+  if (el.classList && typeof el.classList.add === 'function' && typeof el.classList.remove === 'function') {
+    if (active) el.classList.add(cls);
+    else el.classList.remove(cls);
+    return;
+  }
+  const parts = String(el.className || '').split(/\s+/).filter(Boolean);
+  const idx = parts.indexOf(cls);
+  if (active && idx === -1) parts.push(cls);
+  else if (!active && idx !== -1) parts.splice(idx, 1);
+  el.className = parts.join(' ');
+}
 
 // ═════════════════════════════════════════════
 // IDENTITY & DEVICE HELPERS
@@ -122,9 +178,7 @@ function getLangName(code) {
 
 function updateLangDisplay() {
   if (currentLangNameEl) currentLangNameEl.textContent = getLangName(currentLanguage);
-  if (playerSubtitle && isAudioEnabled) {
-    playerSubtitle.textContent = `Streaming in ${getLangName(currentLanguage)}`;
-  }
+  if (typeof updatePlayerBarUI === 'function') updatePlayerBarUI();
 }
 
 // ═════════════════════════════════════════════
@@ -221,18 +275,376 @@ function populateCardContents(cardEl, translatedText, originalText) {
   }
 }
 
-function buildCardElement(seg) {
+function populateCardReference(cardEl, seg) {
+  if (!cardEl || !seg || typeof cardEl.querySelector !== 'function') return;
+  const refRow = cardEl.querySelector('.card-ref-row');
+  const refPill = cardEl.querySelector('.card-ref-pill');
+  const explainBtn = cardEl.querySelector('.btn-card-explain');
+  const drawer = cardEl.querySelector('.card-explain-drawer');
+  if (!refRow || !refPill || !explainBtn) return;
+
+  const ref = seg.reference;
+  if (!ref) {
+    refRow.style.display = 'none';
+    if (drawer) setClassFlag(drawer, 'open', false);
+    return;
+  }
+
+  const label = getLocalizedRefLabel(ref, currentLanguage);
+  if (!label) {
+    refRow.style.display = 'none';
+    return;
+  }
+
+  const isQuran = ref.kind === 'quran';
+  refRow.style.display = 'flex';
+  refPill.className = `card-ref-pill ${isQuran ? 'ref-quran' : 'ref-hadith'}`;
+  if (RTL_LANGS.has(currentLanguage)) {
+    refPill.style.direction = 'rtl';
+  } else {
+    refPill.style.direction = 'ltr';
+  }
+  refPill.textContent = `${isQuran ? '📖 ' : '📜 '}${label}`;
+
+  const isOpen = openExplainDrawers.has(seg.key);
+  const btnLabel = getBookButtonLabel(ref.kind, currentLanguage);
+  explainBtn.innerHTML = `${OPEN_BOOK_SVG}<span>${btnLabel}</span><span>${isOpen ? '▴' : '▾'}</span>`;
+  setClassFlag(explainBtn, 'open', isOpen);
+  if (typeof explainBtn.setAttribute === 'function') {
+    explainBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  }
+
+  if (drawer) {
+    setClassFlag(drawer, 'open', isOpen);
+    if (isOpen && drawer.getAttribute && drawer.getAttribute('data-loaded-lang') !== currentLanguage) {
+      loadCardCommentary(seg.key, cardEl);
+    }
+  }
+}
+
+async function loadCardCommentary(segKeyVal, cardElOverride = null) {
+  const seg = segments.get(segKeyVal);
+  const cardEl = cardElOverride || renderedCards.get(segKeyVal);
+  if (!seg || !seg.reference || !cardEl || typeof cardEl.querySelector !== 'function') return;
+
+  const drawer = cardEl.querySelector('.card-explain-drawer');
+  const badgeEl = cardEl.querySelector('.explain-source-badge');
+  const bodyEl = cardEl.querySelector('.explain-body');
+  const simpleBox = cardEl.querySelector('.explain-simple-box');
+  const simpleBody = cardEl.querySelector('.explain-simple-body');
+  const simpleBtn = cardEl.querySelector('.btn-explain-ai-simple');
+  if (!drawer || !badgeEl || !bodyEl) return;
+
+  const langAtRequest = currentLanguage;
+  const ref = seg.reference;
+  const cacheKey = `${ref.refId || `${ref.kind}:${ref.surah || ref.book}:${ref.ayah || ref.number}`}:${langAtRequest}`;
+
+  if (simpleBox && drawer.getAttribute('data-loaded-lang') !== langAtRequest) {
+    setClassFlag(simpleBox, 'open', false);
+    if (simpleBody) simpleBody.textContent = '';
+  }
+
+  const applyPayload = (data) => {
+    if (langAtRequest !== currentLanguage) return;
+    drawer.setAttribute('data-loaded-lang', langAtRequest);
+    const isAuthentic = data.sourceType === 'authentic_book';
+    badgeEl.className = `explain-source-badge ${isAuthentic ? 'authentic' : 'ai-fallback'}`;
+    badgeEl.textContent = `${isAuthentic ? '📚 ' : '🤖 '}${data.sourceBook || (isAuthentic ? 'Authentic Commentary' : 'AI-Assisted Explanation')}`;
+    bodyEl.className = `explain-body ${RTL_LANGS.has(langAtRequest) ? 'rtl' : ''}`;
+    bodyEl.textContent = data.explanation || 'Commentary is currently unavailable.';
+    if (simpleBtn) simpleBtn.disabled = false;
+
+    const cachedSimple = simpleAiDrawerCache.get(`${segKeyVal}:${langAtRequest}`);
+    if (cachedSimple && simpleBox && simpleBody) {
+      setClassFlag(simpleBox, 'open', true);
+      simpleBody.className = `explain-body ${RTL_LANGS.has(langAtRequest) ? 'rtl' : ''}`;
+      simpleBody.textContent = cachedSimple.explanation || '';
+    }
+  };
+
+  if (commentaryClientCache.has(cacheKey)) {
+    applyPayload(commentaryClientCache.get(cacheKey));
+    return;
+  }
+
+  badgeEl.className = 'explain-source-badge authentic';
+  badgeEl.textContent = '📚 Searching authentic sources…';
+  bodyEl.className = 'explain-body';
+  bodyEl.textContent = 'Loading commentary in your language…';
+  if (simpleBtn) simpleBtn.disabled = true;
+
+  try {
+    const res = await fetch('/api/scripture/explain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: ref.kind,
+        surah: ref.surah,
+        ayah: ref.ayah,
+        book: ref.book,
+        number: ref.number,
+        grade: ref.grade,
+        canonicalArabic: ref.canonicalArabic || seg.arabic || '',
+        canonicalEnglish: ref.canonicalEnglish || (seg.translations && seg.translations.en) || '',
+        cardText: pickText(seg, langAtRequest),
+        language: langAtRequest
+      })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    commentaryClientCache.set(cacheKey, data);
+    applyPayload(data);
+  } catch (_) {
+    if (langAtRequest !== currentLanguage) return;
+    badgeEl.className = 'explain-source-badge ai-fallback';
+    badgeEl.textContent = '⚠ Commentary Unavailable';
+    bodyEl.textContent = 'Could not load commentary right now. Please tap again to retry.';
+    if (simpleBtn) simpleBtn.disabled = false;
+  }
+}
+
+function toggleCardCommentaryDrawer(segKeyVal) {
+  const seg = segments.get(segKeyVal);
+  const cardEl = renderedCards.get(segKeyVal);
+  if (!seg || !seg.reference || !cardEl) return;
+
+  if (openExplainDrawers.has(segKeyVal)) {
+    openExplainDrawers.delete(segKeyVal);
+    populateCardReference(cardEl, seg);
+  } else {
+    openExplainDrawers.add(segKeyVal);
+    populateCardReference(cardEl, seg);
+    loadCardCommentary(segKeyVal, cardEl);
+  }
+}
+
+async function requestSimpleAiInsideDrawer(segKeyVal) {
+  const seg = segments.get(segKeyVal);
+  const cardEl = renderedCards.get(segKeyVal);
+  if (!seg || !cardEl || typeof cardEl.querySelector !== 'function') return;
+
+  const simpleBox = cardEl.querySelector('.explain-simple-box');
+  const simpleBody = cardEl.querySelector('.explain-simple-body');
+  const simpleBtn = cardEl.querySelector('.btn-explain-ai-simple');
+  const commentaryEl = cardEl.querySelector('.explain-body');
+  if (!simpleBox || !simpleBody) return;
+
+  const langAtRequest = currentLanguage;
+  const cacheKey = `${segKeyVal}:${langAtRequest}`;
+  setClassFlag(simpleBox, 'open', true);
+
+  if (simpleAiDrawerCache.has(cacheKey)) {
+    const cached = simpleAiDrawerCache.get(cacheKey);
+    simpleBody.className = `explain-body ${RTL_LANGS.has(langAtRequest) ? 'rtl' : ''}`;
+    simpleBody.textContent = cached.explanation || '';
+    return;
+  }
+
+  if (simpleBtn) simpleBtn.disabled = true;
+  simpleBody.className = 'explain-body';
+  simpleBody.textContent = 'Generating simple everyday explanation…';
+
+  try {
+    const res = await fetch('/api/scripture/ai-explain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: pickText(seg, langAtRequest),
+        contextArabic: (seg.reference && seg.reference.canonicalArabic) || seg.arabic || '',
+        referenceLabel: seg.reference ? getLocalizedRefLabel(seg.reference, langAtRequest) : '',
+        existingCommentary: commentaryEl ? commentaryEl.textContent : '',
+        language: langAtRequest
+      })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.aiAvailable !== false) {
+      simpleAiDrawerCache.set(cacheKey, data);
+    }
+    if (langAtRequest !== currentLanguage) return;
+    simpleBody.className = `explain-body ${RTL_LANGS.has(langAtRequest) ? 'rtl' : ''}`;
+    simpleBody.textContent = data.explanation || 'Unable to simplify right now.';
+  } catch (_) {
+    if (langAtRequest !== currentLanguage) return;
+    simpleBody.textContent = 'Could not load AI simple explanation right now. Please try again.';
+  } finally {
+    if (simpleBtn) simpleBtn.disabled = false;
+  }
+}
+
+function hideSelectionExplainPill() {
+  activeSelectionPayload = null;
+  if (selectionExplainPill) selectionExplainPill.style.display = 'none';
+}
+
+function closeAiExplainModal() {
+  if (aiExplainModal) setClassFlag(aiExplainModal, 'open', false);
+}
+
+async function openAiExplainModal({ segKeyVal = null, selectedText = '' } = {}) {
+  if (!aiExplainModal || !aiExplainBody) return;
+  hideSelectionExplainPill();
+
+  const seg = segKeyVal ? segments.get(segKeyVal) : null;
+  const langAtRequest = currentLanguage;
+  const fullCardText = seg ? pickText(seg, langAtRequest) : '';
+  const refLabel = (seg && seg.reference) ? getLocalizedRefLabel(seg.reference, langAtRequest) : '';
+  const quoteText = (selectedText || fullCardText || (seg && seg.arabic) || '').trim();
+
+  if (aiExplainTitle) {
+    aiExplainTitle.textContent = selectedText ? '✨ AI Explanation (Selected Text)' : '✨ Simple AI Explanation';
+  }
+  if (aiExplainRefSub) {
+    if (refLabel) {
+      aiExplainRefSub.style.display = 'block';
+      aiExplainRefSub.textContent = refLabel;
+    } else {
+      aiExplainRefSub.style.display = 'none';
+      aiExplainRefSub.textContent = '';
+    }
+  }
+  if (aiExplainQuote) {
+    if (quoteText) {
+      aiExplainQuote.style.display = 'block';
+      aiExplainQuote.textContent = quoteText.length > 180 ? `${quoteText.slice(0, 180)}…` : quoteText;
+    } else {
+      aiExplainQuote.style.display = 'none';
+    }
+  }
+
+  aiExplainBody.className = 'ai-modal-body';
+  aiExplainBody.textContent = 'Thinking in simple everyday terms…';
+  setClassFlag(aiExplainModal, 'open', true);
+
+  try {
+    const res = await fetch('/api/scripture/ai-explain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: fullCardText || quoteText,
+        selectedText: selectedText || '',
+        contextArabic: (seg && seg.arabic) || '',
+        referenceLabel: refLabel,
+        language: langAtRequest
+      })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (langAtRequest !== currentLanguage) return;
+    aiExplainBody.className = `ai-modal-body ${RTL_LANGS.has(langAtRequest) ? 'rtl' : ''}`;
+    aiExplainBody.textContent = data.explanation || 'Explanation is temporarily unavailable.';
+  } catch (_) {
+    if (langAtRequest !== currentLanguage) return;
+    aiExplainBody.textContent = 'Could not reach AI explanation right now. Please try again in a moment.';
+  }
+}
+
+function handleReferenceDetectedMobile(payload) {
+  if (!payload || !payload.reference) return;
+  const rawKey = segKey(payload);
+  const key = (rawKey && keyAlias.get(rawKey)) || rawKey;
+  let seg = key ? segments.get(key) : null;
+  if (!seg && payload.timestamp) {
+    const tsKey = keyAlias.get(`ts_${payload.timestamp}`) || `ts_${payload.timestamp}`;
+    seg = segments.get(tsKey) || null;
+  }
+  if (!seg) return;
+  seg.reference = payload.reference;
+  const cardEl = renderedCards.get(seg.key);
+  if (cardEl) {
+    populateCardReference(cardEl, seg);
+  }
+}
+
+function buildCardElement(seg, cardNum = 0) {
   const card = document.createElement('article');
   card.className = 'trans-card';
   card.setAttribute('data-seg-key', seg.key);
   card.innerHTML =
     '<div class="trans-card-head">' +
-      '<span class="trans-card-glyph"><img src="/logo-icon.png" alt="" /></span>' +
+      '<div class="trans-card-head-left">' +
+        '<span class="trans-card-glyph"><img src="/logo-icon.png" alt="" /></span>' +
+        '<span class="trans-card-num">' + (cardNum > 0 ? `#${cardNum}` : '') + '</span>' +
+        '<span class="card-playing-pill">🔊 Playing</span>' +
+      '</div>' +
+      '<div class="trans-card-head-actions">' +
+        '<button type="button" class="btn-card-ai" aria-label="Explain this card with AI">✨ AI Explain</button>' +
+        '<button type="button" class="btn-card-play" aria-label="Play this card once">▶ Play card</button>' +
+      '</div>' +
     '</div>' +
     '<div class="trans-card-translation"></div>' +
     '<div class="trans-card-divider" style="display:none;"></div>' +
-    '<div class="trans-card-original" style="display:none;"></div>';
+    '<div class="trans-card-original" style="display:none;"></div>' +
+    '<div class="card-ref-row" style="display:none;">' +
+      '<span class="card-ref-pill"></span>' +
+      '<button type="button" class="btn-card-explain" aria-expanded="false"></button>' +
+    '</div>' +
+    '<div class="card-explain-drawer">' +
+      '<div class="explain-source-badge authentic"></div>' +
+      '<div class="explain-body"></div>' +
+      '<div class="explain-actions-bar">' +
+        '<button type="button" class="btn-explain-ai-simple">✨ Explain Simply with AI</button>' +
+      '</div>' +
+      '<div class="explain-simple-box">' +
+        '<div class="explain-simple-label">✨ Simple AI Explanation</div>' +
+        '<div class="explain-simple-body explain-body"></div>' +
+      '</div>' +
+    '</div>';
   populateCardContents(card, pickText(seg, currentLanguage), seg.arabic || '');
+  populateCardReference(card, seg);
+
+  if (typeof card.addEventListener === 'function') {
+    card.addEventListener('click', (e) => {
+      if (e && e.target && typeof e.target.closest === 'function') {
+        if (
+          e.target.closest('.btn-card-play') ||
+          e.target.closest('.btn-card-ai') ||
+          e.target.closest('.btn-card-explain') ||
+          e.target.closest('.card-explain-drawer')
+        ) {
+          return;
+        }
+      }
+      try {
+        const selText = window.getSelection ? String(window.getSelection().toString() || '').trim() : '';
+        if (selText.length > 0) return;
+      } catch (_) {}
+      selectCard(seg.key);
+    });
+  }
+
+  const cardPlayBtn = typeof card.querySelector === 'function' ? card.querySelector('.btn-card-play') : null;
+  if (cardPlayBtn && typeof cardPlayBtn.addEventListener === 'function') {
+    cardPlayBtn.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      playSingleCard(seg.key);
+    });
+  }
+
+  const cardAiBtn = typeof card.querySelector === 'function' ? card.querySelector('.btn-card-ai') : null;
+  if (cardAiBtn && typeof cardAiBtn.addEventListener === 'function') {
+    cardAiBtn.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      openAiExplainModal({ segKeyVal: seg.key });
+    });
+  }
+
+  const explainBtn = typeof card.querySelector === 'function' ? card.querySelector('.btn-card-explain') : null;
+  if (explainBtn && typeof explainBtn.addEventListener === 'function') {
+    explainBtn.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      toggleCardCommentaryDrawer(seg.key);
+    });
+  }
+
+  const simpleAiBtn = typeof card.querySelector === 'function' ? card.querySelector('.btn-explain-ai-simple') : null;
+  if (simpleAiBtn && typeof simpleAiBtn.addEventListener === 'function') {
+    simpleAiBtn.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      requestSimpleAiInsideDrawer(seg.key);
+    });
+  }
+
   return card;
 }
 
@@ -245,7 +657,11 @@ function pruneExcessDomCards() {
     const oldest = historyEl.firstElementChild || historyEl.children[0];
     if (!oldest) break;
     const oldKey = typeof oldest.getAttribute === 'function' ? oldest.getAttribute('data-seg-key') : null;
-    if (oldKey) renderedCards.delete(oldKey);
+    if (oldKey) {
+      renderedCards.delete(oldKey);
+      if (selectedCardKey === oldKey) selectedCardKey = null;
+      if (pausedResumeKey === oldKey) pausedResumeKey = null;
+    }
     historyEl.removeChild(oldest);
   }
 }
@@ -261,13 +677,17 @@ function upsertCard(seg) {
   let isNewCard = false;
   if (existingCard && existingCard.parentNode === historyEl) {
     populateCardContents(existingCard, transText, origText);
+    populateCardReference(existingCard, seg);
   } else {
     isNewCard = true;
-    const card = buildCardElement(seg);
+    const nextNum = (historyEl.children ? historyEl.children.length : 0) + 1;
+    const card = buildCardElement(seg, nextNum);
     renderedCards.set(seg.key, card);
     historyEl.appendChild(card);
     pruneExcessDomCards();
   }
+  syncCardAudioClasses();
+  updatePlayerBarUI();
   scrollFeedToBottom(false, isNewCard, followBefore);
 }
 
@@ -280,18 +700,24 @@ function renderManuscript() {
   const sorted = Array.from(segments.values()).sort((a, b) => (a.order || 0) - (b.order || 0));
   if (sorted.length === 0) {
     updateJumpLatestButton();
+    updatePlayerBarUI();
     return;
   }
 
   const visibleSlice = sorted.length > MAX_DOM_CARDS ? sorted.slice(sorted.length - MAX_DOM_CARDS) : sorted;
+  let cardIdx = 0;
   visibleSlice.forEach((seg) => {
     const transText = pickText(seg, currentLanguage).trim();
     const origText = (seg.arabic || '').trim();
     if (!transText && !origText) return;
-    const card = buildCardElement(seg);
+    cardIdx++;
+    const card = buildCardElement(seg, cardIdx);
     renderedCards.set(seg.key, card);
     historyEl.appendChild(card);
   });
+
+  syncCardAudioClasses();
+  updatePlayerBarUI();
 
   if (followBefore) {
     scrollFeedToBottom(true);
@@ -502,17 +928,58 @@ if (typeof window !== 'undefined') {
 }
 
 // ═════════════════════════════════════════════
-// AUDIO SYNTHESIS & ROBUST QUEUE
+// UNIVERSAL & PER-CARD AUDIO PLAYBACK ENGINE
 // ═════════════════════════════════════════════
-let isAudioEnabled = false;
+let isAudioEnabled = false;          // True while playbackMode !== 'idle'
+let playbackMode = 'idle';           // 'idle' | 'continuous' | 'single'
+let selectedCardKey = null;          // Card selected by tapping
+let currentPlayingKey = null;        // Card currently being spoken
+let pausedResumeKey = null;          // Card remembered when user pauses continuous playback
+let lastCompletedContinuousKey = null;
+let playbackRunId = 0;               // Monotonic guard to ignore stale cancelled utterance callbacks
+let isSpeakingNow = false;
+let activeWatchdogTimer = null;
+let speechKeepAliveTimer = null;
+let nextAdvanceTimer = null;
+
 let audioCtx = null;
 let keepAliveSource = null;
-const audioQueue = [];
-let isPlayingAudio = false;
 let currentUtterance = null;
+let sharedAudioEl = null;
+let activeAudioObjectUrl = null;
+let activeTtsAbortController = null;
 window.__activeUtterance = null;
-const spokenKeys = new Set();
 let cachedVoices = [];
+
+function stopSharedAudioEl() {
+  if (activeTtsAbortController) {
+    try { activeTtsAbortController.abort(); } catch (_) {}
+    activeTtsAbortController = null;
+  }
+  if (sharedAudioEl) {
+    try {
+      sharedAudioEl.onended = null;
+      sharedAudioEl.onerror = null;
+      sharedAudioEl.pause();
+      sharedAudioEl.currentTime = 0;
+    } catch (_) {}
+  }
+  if (activeAudioObjectUrl) {
+    try { URL.revokeObjectURL(activeAudioObjectUrl); } catch (_) {}
+    activeAudioObjectUrl = null;
+  }
+}
+
+function unlockSharedAudioElement() {
+  if (typeof Audio !== 'function') return;
+  try {
+    if (!sharedAudioEl) {
+      sharedAudioEl = new Audio();
+      sharedAudioEl.preload = 'auto';
+      sharedAudioEl.setAttribute('playsinline', '');
+    }
+  } catch (_) {}
+}
 
 function loadVoices() {
   if (!('speechSynthesis' in window)) return;
@@ -525,32 +992,177 @@ if ('speechSynthesis' in window) {
   window.speechSynthesis.onvoiceschanged = loadVoices;
 }
 
-function hasVoiceForLang(langCode) {
-  if (!('speechSynthesis' in window)) return false;
-  if (!cachedVoices.length) loadVoices();
-  // Always permit synthesis attempt; modern mobile browsers route BCP-47 to online synthesis
-  return true;
-}
-
 function getBestVoice(langCode) {
   if (!cachedVoices.length) loadVoices();
   const targetPrefix = (langCode || 'en').toLowerCase().split('-')[0];
+  const exactFull = (LANG_BCP47_MAP[langCode] || langCode || 'en-US').toLowerCase();
   const matching = cachedVoices.filter(v => (v.lang || '').toLowerCase().replace('_', '-').startsWith(targetPrefix));
   if (matching.length > 0) {
-    for (const voice of matching) {
-      const nameLower = voice.name.toLowerCase();
+    // Prefer exact regional locale match if available (e.g., zh-TW vs zh-CN)
+    const exactRegion = matching.filter(v => (v.lang || '').toLowerCase().replace('_', '-') === exactFull);
+    const pool = exactRegion.length > 0 ? exactRegion : matching;
+    for (const voice of pool) {
+      const nameLower = (voice.name || '').toLowerCase();
       const isMale = MALE_VOICE_KEYWORDS.some(kw => nameLower.includes(kw));
       const isFemale = FEMALE_VOICE_KEYWORDS.some(kw => nameLower.includes(kw));
       if (isMale && !isFemale) return voice;
     }
-    return matching[0];
+    return pool[0];
   }
   return null;
 }
 
+function getSpeakableText(seg) {
+  if (!seg) return '';
+  const trans = pickText(seg, currentLanguage).trim();
+  if (trans) return trans;
+  if (currentLanguage === 'ar' || !trans) {
+    return (seg.arabic || '').trim();
+  }
+  return '';
+}
+
+function getOrderedSpeakableSegments() {
+  return Array.from(segments.values())
+    .sort((a, b) => (a.order || 0) - (b.order || 0))
+    .filter(seg => getSpeakableText(seg).length > 0);
+}
+
+function getCardDisplayIndex(key, orderedList) {
+  if (!key) return -1;
+  const list = orderedList || getOrderedSpeakableSegments();
+  return list.findIndex(s => s.key === key);
+}
+
+function clearPlaybackTimers() {
+  if (activeWatchdogTimer) {
+    clearTimeout(activeWatchdogTimer);
+    activeWatchdogTimer = null;
+  }
+  if (speechKeepAliveTimer) {
+    clearInterval(speechKeepAliveTimer);
+    speechKeepAliveTimer = null;
+  }
+  if (nextAdvanceTimer) {
+    clearTimeout(nextAdvanceTimer);
+    nextAdvanceTimer = null;
+  }
+}
+
+function syncCardAudioClasses() {
+  const ordered = getOrderedSpeakableSegments();
+  const numMap = new Map();
+  ordered.forEach((s, idx) => numMap.set(s.key, idx + 1));
+
+  renderedCards.forEach((cardEl, key) => {
+    if (!cardEl) return;
+    const isSelected = key === selectedCardKey;
+    const isPlayingThis = key === currentPlayingKey && playbackMode !== 'idle';
+    const isSinglePlayingThis = isPlayingThis && playbackMode === 'single';
+
+    setClassFlag(cardEl, 'selected', isSelected);
+    setClassFlag(cardEl, 'audio-playing', isPlayingThis);
+    setClassFlag(cardEl, 'single-playing', isSinglePlayingThis);
+
+    if (typeof cardEl.querySelector === 'function') {
+      const numEl = cardEl.querySelector('.trans-card-num');
+      if (numEl) {
+        const cardNum = numMap.get(key);
+        numEl.textContent = cardNum ? `#${cardNum}` : '';
+      }
+      const playBtn = cardEl.querySelector('.btn-card-play');
+      if (playBtn) {
+        setClassFlag(playBtn, 'playing', isSinglePlayingThis);
+        playBtn.textContent = isSinglePlayingThis ? '⏹ Stop' : '▶ Play card';
+        playBtn.setAttribute('aria-label', isSinglePlayingThis ? 'Stop playing this card' : 'Play this card once');
+      }
+    }
+  });
+}
+
+function updatePlayerBarUI() {
+  const ordered = getOrderedSpeakableSegments();
+  const total = ordered.length;
+  const langLabel = getLangName(currentLanguage);
+  const isPlaying = playbackMode !== 'idle';
+
+  if (playPauseIcon) {
+    playPauseIcon.textContent = isPlaying ? '⏸' : '▶';
+  }
+  if (btnToggleAudio) {
+    setClassFlag(btnToggleAudio, 'active', isPlaying);
+    btnToggleAudio.setAttribute('aria-label', isPlaying ? 'Pause audio playback' : 'Play sermon audio');
+  }
+  if (audioFreqBars) {
+    setClassFlag(audioFreqBars, 'idle', !isSpeakingNow);
+  }
+
+  const selIdx = getCardDisplayIndex(selectedCardKey, ordered);
+  const playIdx = getCardDisplayIndex(currentPlayingKey, ordered);
+  const pauseIdx = getCardDisplayIndex(pausedResumeKey, ordered);
+
+  if (btnClearSelection) {
+    const showReset = !isPlaying && (selIdx > 0 || (selIdx === -1 && pauseIdx > 0));
+    btnClearSelection.style.display = showReset ? 'inline-flex' : 'none';
+  }
+
+  if (playbackMode === 'single' && playIdx !== -1) {
+    const snippet = getSpeakableText(ordered[playIdx]);
+    if (playerTitle) playerTitle.textContent = `Playing Card #${playIdx + 1} (Once)`;
+    if (playerSubtitle) playerSubtitle.textContent = snippet ? `${langLabel} • ${snippet}` : `Playing single card in ${langLabel}`;
+    return;
+  }
+
+  if (playbackMode === 'continuous') {
+    if (playIdx !== -1) {
+      const snippet = getSpeakableText(ordered[playIdx]);
+      if (playerTitle) playerTitle.textContent = `Playing Card #${playIdx + 1} of ${total}`;
+      if (playerSubtitle) playerSubtitle.textContent = snippet ? `${langLabel} • ${snippet}` : `Continuous playback in ${langLabel}`;
+    } else {
+      if (playerTitle) playerTitle.textContent = total > 0 ? 'Listening Live (Caught Up)' : 'Listening Live';
+      if (playerSubtitle) playerSubtitle.textContent = `Waiting for next sentence • ${langLabel}`;
+    }
+    return;
+  }
+
+  // Idle / Paused state
+  if (total === 0) {
+    if (playerTitle) playerTitle.textContent = 'Listen from Start';
+    if (playerSubtitle) playerSubtitle.textContent = `Tap ▶ to listen live in ${langLabel}`;
+  } else if (selIdx !== -1) {
+    if (playerTitle) playerTitle.textContent = `Play from Card #${selIdx + 1}`;
+    if (playerSubtitle) playerSubtitle.textContent = `Tap ▶ to continue from #${selIdx + 1} • ${langLabel}`;
+  } else if (pauseIdx !== -1) {
+    if (playerTitle) playerTitle.textContent = `Paused at Card #${pauseIdx + 1}`;
+    if (playerSubtitle) playerSubtitle.textContent = `Tap ▶ to resume from #${pauseIdx + 1} • ${langLabel}`;
+  } else {
+    if (playerTitle) playerTitle.textContent = `Listen from Start (${total} ${total === 1 ? 'card' : 'cards'})`;
+    if (playerSubtitle) playerSubtitle.textContent = `Tap ▶ to play all from Card #1 • ${langLabel}`;
+  }
+}
+
+function selectCard(key) {
+  if (!key || !segments.has(key)) return;
+  if (selectedCardKey === key) {
+    selectedCardKey = null;
+  } else {
+    selectedCardKey = key;
+    pausedResumeKey = null;
+  }
+  syncCardAudioClasses();
+  updatePlayerBarUI();
+}
+
+function clearCardSelection() {
+  selectedCardKey = null;
+  pausedResumeKey = null;
+  syncCardAudioClasses();
+  updatePlayerBarUI();
+}
+
 function startBluetoothKeepAlive() {
   try {
-    if (!audioCtx) {
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       audioCtx.onstatechange = () => {
         if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) {
@@ -558,11 +1170,11 @@ function startBluetoothKeepAlive() {
         }
       };
     }
-    if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+    if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) {
       audioCtx.resume().catch(() => {});
     }
 
-    if (!keepAliveSource) {
+    if (audioCtx && !keepAliveSource) {
       // 2 seconds of ultra-low sub-audible 40Hz carrier tone to keep Bluetooth A2DP DAC active
       const sampleRate = audioCtx.sampleRate || 44100;
       const buffer = audioCtx.createBuffer(1, sampleRate * 2, sampleRate);
@@ -606,6 +1218,372 @@ function stopBluetoothKeepAlive() {
   }
 }
 
+function stopPlayback({ preservePause = false } = {}) {
+  playbackRunId++;
+  clearPlaybackTimers();
+  if (preservePause && playbackMode === 'continuous' && currentPlayingKey) {
+    pausedResumeKey = currentPlayingKey;
+  } else if (!preservePause) {
+    pausedResumeKey = null;
+  }
+  playbackMode = 'idle';
+  isAudioEnabled = false;
+  isSpeakingNow = false;
+  currentPlayingKey = null;
+  currentUtterance = null;
+  window.__activeUtterance = null;
+  stopSharedAudioEl();
+  stopBluetoothKeepAlive();
+  try {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  } catch (_) {}
+  syncCardAudioClasses();
+  updatePlayerBarUI();
+}
+
+function scrollPlayingCardIntoView(key) {
+  if (userScrolledUp || !key) return;
+  const cardEl = renderedCards.get(key);
+  if (cardEl && typeof cardEl.scrollIntoView === 'function') {
+    try {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (_) {}
+  }
+}
+
+function speakSegmentNow(seg, mode, runId, delaySpeakMs = 0) {
+  if (runId !== playbackRunId) return;
+  if (!seg) return;
+
+  const text = getSpeakableText(seg);
+  if (!text) {
+    if (mode === 'continuous') {
+      advanceContinuousAfterKey(seg.key, runId);
+    } else {
+      stopPlayback({ preservePause: false });
+    }
+    return;
+  }
+
+  const canUseServerMp3 = typeof fetch === 'function'
+    && typeof Audio === 'function'
+    && typeof URL !== 'undefined'
+    && typeof URL.createObjectURL === 'function';
+  const hasBrowserSpeech = ('speechSynthesis' in window) && typeof SpeechSynthesisUtterance === 'function';
+
+  if (!hasBrowserSpeech && !canUseServerMp3) {
+    if (playerSubtitle) {
+      playerSubtitle.textContent = 'Speech playback is not supported in this browser';
+    }
+    stopPlayback({ preservePause: false });
+    return;
+  }
+
+  clearPlaybackTimers();
+  stopSharedAudioEl();
+  currentPlayingKey = seg.key;
+  isSpeakingNow = true;
+  if (mode === 'continuous') {
+    scrollPlayingCardIntoView(seg.key);
+  }
+  syncCardAudioClasses();
+  updatePlayerBarUI();
+
+  let settled = false;
+  let fallbackAttempted = false;
+
+  const handleComplete = () => {
+    if (settled || runId !== playbackRunId) return;
+    settled = true;
+    clearPlaybackTimers();
+    stopSharedAudioEl();
+    currentUtterance = null;
+    window.__activeUtterance = null;
+    isSpeakingNow = false;
+
+    if (mode === 'single') {
+      // Single-card mode ALWAYS plays once and stops cleanly
+      playbackMode = 'idle';
+      isAudioEnabled = false;
+      currentPlayingKey = null;
+      stopBluetoothKeepAlive();
+      syncCardAudioClasses();
+      updatePlayerBarUI();
+      return;
+    }
+
+    // Continuous mode: advance to the next card or wait for incoming live speech
+    lastCompletedContinuousKey = seg.key;
+    nextAdvanceTimer = setTimeout(() => {
+      nextAdvanceTimer = null;
+      if (runId !== playbackRunId || playbackMode !== 'continuous') return;
+      advanceContinuousAfterKey(seg.key, runId);
+    }, 160);
+  };
+
+  const tryServerMp3Fallback = async () => {
+    if (fallbackAttempted || settled || runId !== playbackRunId) return false;
+    fallbackAttempted = true;
+    if (typeof fetch !== 'function' || typeof Audio !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return false;
+    }
+    try {
+      unlockSharedAudioElement();
+      if (!sharedAudioEl) return false;
+      activeTtsAbortController = typeof AbortController === 'function' ? new AbortController() : null;
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, language: currentLanguage }),
+        signal: activeTtsAbortController ? activeTtsAbortController.signal : undefined
+      });
+      if (!res || !res.ok || settled || runId !== playbackRunId) return false;
+      const blob = await res.blob();
+      if (!blob || blob.size < 128 || settled || runId !== playbackRunId) return false;
+
+      const objUrl = URL.createObjectURL(blob);
+      activeAudioObjectUrl = objUrl;
+      sharedAudioEl.src = objUrl;
+      sharedAudioEl.onended = handleComplete;
+      sharedAudioEl.onerror = () => handleComplete();
+      const playPromise = sharedAudioEl.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((playErr) => {
+          console.warn('[Audio] Server MP3 playback blocked:', playErr && playErr.message);
+          handleComplete();
+        });
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  if (!cachedVoices.length) loadVoices();
+  const hasLocalVoices = cachedVoices.length > 0;
+
+  if (!hasBrowserSpeech || (!hasLocalVoices && canUseServerMp3)) {
+    // Headless browser or device with zero SpeechSynthesis voices -> use cached studio server MP3 directly
+    tryServerMp3Fallback().then((started) => {
+      if (!started && !settled && runId === playbackRunId) {
+        if (hasBrowserSpeech) {
+          try {
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = LANG_BCP47_MAP[currentLanguage] || currentLanguage || 'en-US';
+            u.onend = handleComplete;
+            u.onerror = handleComplete;
+            currentUtterance = u;
+            window.__activeUtterance = u;
+            window.speechSynthesis.speak(u);
+          } catch (_) {
+            handleComplete();
+          }
+        } else {
+          handleComplete();
+        }
+      }
+    });
+    return;
+  }
+
+  try {
+    try { window.speechSynthesis.resume(); } catch (_) {}
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = LANG_BCP47_MAP[currentLanguage] || currentLanguage || 'en-US';
+    const voice = getBestVoice(currentLanguage);
+    if (voice) utterance.voice = voice;
+    utterance.rate = 1.0;
+    utterance.pitch = 0.96;
+
+    // Retain global reference so mobile GC doesn't drop utterance mid-sentence
+    currentUtterance = utterance;
+    window.__activeUtterance = utterance;
+
+    // Proportional watchdog so a stalled browser TTS engine never locks the player
+    const maxDurationMs = Math.max(7000, Math.min(45000, text.length * 135 + 3500));
+    activeWatchdogTimer = setTimeout(() => {
+      if (settled || runId !== playbackRunId) return;
+      console.warn('[Audio] Speech watchdog triggered — advancing.');
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+      handleComplete();
+    }, maxDurationMs);
+
+    // Keep Chrome/Android speechSynthesis alive on long sentences
+    speechKeepAliveTimer = setInterval(() => {
+      if (settled || runId !== playbackRunId) {
+        clearInterval(speechKeepAliveTimer);
+        speechKeepAliveTimer = null;
+        return;
+      }
+      try {
+        if ('speechSynthesis' in window && window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      } catch (_) {}
+    }, 5000);
+
+    let utteranceStarted = false;
+    let speakDispatchedAt = Date.now();
+    utterance.onstart = () => {
+      utteranceStarted = true;
+    };
+    utterance.onend = () => {
+      if (!utteranceStarted && !fallbackAttempted && canUseServerMp3 && (Date.now() - speakDispatchedAt < 150)) {
+        tryServerMp3Fallback().then((started) => {
+          if (!started) handleComplete();
+        });
+        return;
+      }
+      handleComplete();
+    };
+    utterance.onerror = (err) => {
+      const errCode = err && err.error ? String(err.error) : '';
+      if (errCode === 'interrupted' || errCode === 'canceled') {
+        if (runId !== playbackRunId) return;
+      }
+      // If browser TTS failed before speaking, seamlessly fall back to cached server MP3!
+      if (!utteranceStarted && !fallbackAttempted && canUseServerMp3 && errCode !== 'canceled' && errCode !== 'interrupted') {
+        tryServerMp3Fallback().then((started) => {
+          if (!started) handleComplete();
+        });
+        return;
+      }
+      console.warn('[Audio] Speech synthesis notice:', errCode || err);
+      handleComplete();
+    };
+
+    const triggerSpeak = () => {
+      if (settled || runId !== playbackRunId) return;
+      speakDispatchedAt = Date.now();
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch (speakErr) {
+        console.warn('[Audio] Failed to start speech synthesis:', speakErr);
+        if (canUseServerMp3) {
+          tryServerMp3Fallback().then((started) => {
+            if (!started) handleComplete();
+          });
+        } else {
+          handleComplete();
+        }
+      }
+    };
+
+    if (delaySpeakMs > 0) {
+      nextAdvanceTimer = setTimeout(() => {
+        nextAdvanceTimer = null;
+        triggerSpeak();
+      }, delaySpeakMs);
+    } else {
+      triggerSpeak();
+    }
+  } catch (err) {
+    console.warn('[Audio] Failed to start speech synthesis:', err);
+    handleComplete();
+  }
+}
+
+function advanceContinuousAfterKey(completedKey, runId) {
+  if (runId !== playbackRunId || playbackMode !== 'continuous') return;
+  const ordered = getOrderedSpeakableSegments();
+  const idx = ordered.findIndex(s => s.key === completedKey);
+  const nextSeg = (idx !== -1 && idx + 1 < ordered.length) ? ordered[idx + 1] : null;
+  if (nextSeg) {
+    speakSegmentNow(nextSeg, 'continuous', runId);
+  } else {
+    // Caught up to latest finalized sentence — stay armed for incoming live sentences
+    currentPlayingKey = null;
+    isSpeakingNow = false;
+    syncCardAudioClasses();
+    updatePlayerBarUI();
+  }
+}
+
+function toggleUniversalAudio() {
+  if (playbackMode !== 'idle') {
+    stopPlayback({ preservePause: playbackMode === 'continuous' });
+    return;
+  }
+
+  const ordered = getOrderedSpeakableSegments();
+  let startIdx = 0;
+  if (selectedCardKey) {
+    const idx = ordered.findIndex(s => s.key === selectedCardKey);
+    if (idx !== -1) startIdx = idx;
+  } else if (pausedResumeKey) {
+    const idx = ordered.findIndex(s => s.key === pausedResumeKey);
+    if (idx !== -1) startIdx = idx;
+  }
+
+  // Only cancel speechSynthesis if something is actively speaking/pending (avoids Chromium's cancel()+speak() race!)
+  let needsCancelYield = false;
+  try {
+    if ('speechSynthesis' in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+      window.speechSynthesis.cancel();
+      needsCancelYield = true;
+    }
+  } catch (_) {}
+
+  const runId = ++playbackRunId;
+  playbackMode = 'continuous';
+  isAudioEnabled = true;
+  pausedResumeKey = null;
+  lastCompletedContinuousKey = null;
+  unlockSharedAudioElement();
+  startBluetoothKeepAlive();
+
+  if (ordered.length > 0 && ordered[startIdx]) {
+    // Speak directly inside tap gesture when idle (guarantees iOS Safari & Android Chrome unlock)
+    speakSegmentNow(ordered[startIdx], 'continuous', runId, needsCancelYield ? 45 : 0);
+  } else {
+    // No cards yet — prime speech engine inside tap gesture and wait for Card #1
+    try {
+      if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function') {
+        window.speechSynthesis.resume();
+        const prime = new SpeechSynthesisUtterance(' ');
+        prime.volume = 0.01;
+        window.speechSynthesis.speak(prime);
+      }
+    } catch (_) {}
+    currentPlayingKey = null;
+    isSpeakingNow = false;
+    syncCardAudioClasses();
+    updatePlayerBarUI();
+  }
+}
+
+function playSingleCard(key) {
+  if (!key || !segments.has(key)) return;
+  // Clicking Stop on the currently playing single card stops it immediately
+  if (playbackMode === 'single' && currentPlayingKey === key) {
+    stopPlayback({ preservePause: false });
+    return;
+  }
+
+  const seg = segments.get(key);
+  if (!seg || !getSpeakableText(seg)) return;
+
+  let needsCancelYield = false;
+  try {
+    if ('speechSynthesis' in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+      window.speechSynthesis.cancel();
+      needsCancelYield = true;
+    }
+  } catch (_) {}
+
+  const runId = ++playbackRunId;
+  selectedCardKey = key;
+  pausedResumeKey = null;
+  playbackMode = 'single';
+  isAudioEnabled = true;
+  unlockSharedAudioElement();
+  startBluetoothKeepAlive();
+  speakSegmentNow(seg, 'single', runId, needsCancelYield ? 45 : 0);
+}
+
+// Legacy alias kept for compatibility
+const toggleAudio = toggleUniversalAudio;
+
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     // 1. Recover WebSocket if phone suspended it while screen was locked
@@ -617,150 +1595,39 @@ document.addEventListener('visibilitychange', () => {
     fetchBackfillAttendee(currentLanguage);
 
     // 3. Resume audio if enabled
-    if (isAudioEnabled) {
+    if (playbackMode !== 'idle') {
       if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) {
         audioCtx.resume().catch(() => {});
       }
       if ('speechSynthesis' in window && window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
       }
-      if (!isPlayingAudio && audioQueue.length > 0) {
-        processAudioQueue();
+      if (playbackMode === 'continuous' && !isSpeakingNow && lastCompletedContinuousKey) {
+        advanceContinuousAfterKey(lastCompletedContinuousKey, playbackRunId);
       }
     }
   }
 });
 
-function enqueueSpeech(text, lang, key = null) {
-  if (!isAudioEnabled) return;
-  if (key && spokenKeys.has(key)) return;
-  if (key) spokenKeys.add(key);
-
-  const clean = (text || '').trim();
-  if (!clean) return;
-
-  audioQueue.push({ text: clean, lang: lang || currentLanguage });
-  processAudioQueue();
-}
-
-function processAudioQueue() {
-  if (isPlayingAudio || audioQueue.length === 0 || !isAudioEnabled) return;
-  if (!('speechSynthesis' in window)) return;
-
-  const item = audioQueue.shift();
-  isPlayingAudio = true;
-
-  if (!hasVoiceForLang(item.lang)) {
-    if (playerSubtitle && isAudioEnabled) {
-      playerSubtitle.textContent = `Audio unavailable for ${getLangName(item.lang)} on this device`;
-    }
-    isPlayingAudio = false;
-    setTimeout(processAudioQueue, 50);
-    return;
-  }
-
-  try {
-    window.speechSynthesis.resume();
-    const utterance = new SpeechSynthesisUtterance(item.text);
-    utterance.lang = LANG_BCP47_MAP[item.lang] || item.lang || 'en-US';
-    const voice = getBestVoice(item.lang);
-    if (voice) utterance.voice = voice;
-    utterance.rate = 1.0;
-    utterance.pitch = 0.95;
-
-    // Retain global reference so browser garbage collection doesn't kill it mid-playback on Bluetooth
-    currentUtterance = utterance;
-    window.__activeUtterance = utterance;
-
-    // Dynamic watchdog timeout: proportional to text length + safety buffer
-    const maxDuration = Math.max(6500, (item.text.length || 20) * 120);
-    const watchdog = setTimeout(() => {
-      console.warn('[Earbuds] Speech synthesis watchdog triggered (stalled playback). Advancing queue.');
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-      onFinish();
-    }, maxDuration);
-
-    let finished = false;
-    const onFinish = () => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(watchdog);
-      currentUtterance = null;
-      window.__activeUtterance = null;
-      isPlayingAudio = false;
-      // Small 150ms buffer to let Bluetooth audio subsystem settle before next sentence
-      setTimeout(processAudioQueue, 150);
-    };
-
-    utterance.onend = onFinish;
-    utterance.onerror = (err) => {
-      console.warn('[Earbuds] Utterance error:', err);
-      onFinish();
-    };
-
-    window.speechSynthesis.speak(utterance);
-  } catch (err) {
-    currentUtterance = null;
-    window.__activeUtterance = null;
-    isPlayingAudio = false;
-    setTimeout(processAudioQueue, 200);
-  }
-}
-
-async function toggleAudio() {
-  isAudioEnabled = !isAudioEnabled;
-
-  if (isAudioEnabled) {
-    if (playPauseIcon) playPauseIcon.textContent = '⏸';
-    if (audioFreqBars) audioFreqBars.classList.remove('idle');
-    if (playerTitle) playerTitle.textContent = 'Translating live';
-    if (playerSubtitle) playerSubtitle.textContent = `Streaming in ${getLangName(currentLanguage)}`;
-
-    // 1. Synchronously prime SpeechSynthesis inside the tap gesture
-    try {
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.resume();
-        const prime = new SpeechSynthesisUtterance(' ');
-        prime.volume = 0.01;
-        window.speechSynthesis.speak(prime);
-      }
-    } catch (_) {}
-
-    // 2. Start Bluetooth keep-alive to keep earbuds awake
-    startBluetoothKeepAlive();
-
-    // 3. Play latest finalized sentence if available
-    const sorted = Array.from(segments.values()).sort((a, b) => (a.order || 0) - (b.order || 0));
-    if (sorted.length > 0) {
-      const lastSeg = sorted[sorted.length - 1];
-      const text = pickText(lastSeg, currentLanguage);
-      if (text) enqueueSpeech(text, currentLanguage, lastSeg.key);
-    }
-  } else {
-    if (playPauseIcon) playPauseIcon.textContent = '▶';
-    if (audioFreqBars) audioFreqBars.classList.add('idle');
-    if (playerTitle) playerTitle.textContent = 'Audio off';
-    if (playerSubtitle) playerSubtitle.textContent = 'Tap play to stream audio to earbuds';
-    audioQueue.length = 0;
-    isPlayingAudio = false;
-    currentUtterance = null;
-    window.__activeUtterance = null;
-    stopBluetoothKeepAlive();
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-  }
-}
-
 if (btnToggleAudio) {
   btnToggleAudio.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleAudio();
+    if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    toggleUniversalAudio();
+  });
+}
+if (btnClearSelection) {
+  btnClearSelection.addEventListener('click', (e) => {
+    if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    clearCardSelection();
   });
 }
 const compPlayerBar = document.querySelector('.comp-player-bar');
 if (compPlayerBar) {
   compPlayerBar.addEventListener('click', (e) => {
-    if (e.target.closest('#btn-toggle-audio')) return;
-    toggleAudio();
+    if (e && e.target && typeof e.target.closest === 'function') {
+      if (e.target.closest('#btn-toggle-audio') || e.target.closest('#btn-clear-selection')) return;
+    }
+    toggleUniversalAudio();
   });
 }
 
@@ -808,6 +1675,7 @@ function commitSentence(data) {
     translations,
     arabic: finalOriginal || (existing ? existing.arabic : ''),
     ayah: data.ayah || (existing ? existing.ayah : null),
+    reference: data.reference || (existing ? existing.reference : null),
     ts: data.timestamp || (existing ? existing.ts : new Date().toISOString()),
     order: existing ? existing.order : ++segmentOrder
   };
@@ -829,8 +1697,13 @@ function commitSentence(data) {
   }
   upsertCard(seg);
 
-  if (isAudioEnabled && finalText) {
-    enqueueSpeech(finalText, currentLanguage, key);
+  if (playbackMode === 'continuous' && !isSpeakingNow && getSpeakableText(seg)) {
+    const ordered = getOrderedSpeakableSegments();
+    const lastIdx = lastCompletedContinuousKey ? ordered.findIndex(s => s.key === lastCompletedContinuousKey) : -1;
+    const thisIdx = ordered.findIndex(s => s.key === seg.key);
+    if (thisIdx !== -1 && (lastIdx === -1 || thisIdx > lastIdx)) {
+      speakSegmentNow(seg, 'continuous', playbackRunId);
+    }
   }
 }
 
@@ -882,10 +1755,13 @@ function clearSessionData() {
   unseenNewCards = 0;
   lastKnownScrollTop = 0;
   cancelProgrammaticScroll();
-  audioQueue.length = 0;
-  spokenKeys.clear();
-  isPlayingAudio = false;
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  selectedCardKey = null;
+  pausedResumeKey = null;
+  lastCompletedContinuousKey = null;
+  openExplainDrawers.clear();
+  hideSelectionExplainPill();
+  closeAiExplainModal();
+  stopPlayback({ preservePause: false });
   renderManuscript();
   updateLiveStreamView();
 }
@@ -1089,7 +1965,12 @@ function connectWebSocket() {
           if (!isRecentFallbackEcho) {
             commitSentence(data);
           }
+        } else if (data.reference) {
+          handleReferenceDetectedMobile(data);
         }
+      }
+      if (data.type === 'REFERENCE_DETECTED') {
+        handleReferenceDetectedMobile(data);
       }
     } catch (e) {}
   };
@@ -1141,12 +2022,19 @@ function startFeedSync() {
               existing.arabic = item.arabic;
               updated = true;
             }
+            if (item.reference && (!existing.reference || existing.reference.refId !== item.reference.refId)) {
+              existing.reference = item.reference;
+              updated = true;
+            }
             if (updated) upsertCard(existing);
           } else if (wsDegraded || (item.seq && item.seq < highestCommittedSeq)) {
             // Recover missed cards either when WS is degraded OR when an earlier seq was skipped
             commitSentence(item);
           }
         });
+      }
+      if (Array.isArray(data.recentReferences) && data.recentReferences.length > 0) {
+        data.recentReferences.forEach((refItem) => handleReferenceDetectedMobile(refItem));
       }
     } catch (e) {}
   }, 2500);
@@ -1237,6 +2125,7 @@ function renderModalLangs() {
       <div class="lang-sub">${l.native}</div>
     `;
     card.addEventListener('click', () => {
+      stopPlayback({ preservePause: false });
       currentLanguage = l.code;
       liveText = '';
       liveOriginalText = '';
@@ -1304,12 +2193,14 @@ function applyBackfillToSegments(transcripts) {
       if (!existing.translations) existing.translations = {};
       Object.assign(existing.translations, t.translations || {});
       if (!existing.arabic && t.arabic) existing.arabic = t.arabic;
+      if (t.reference) existing.reference = t.reference;
     } else {
       segments.set(key, {
         key,
         translations: t.translations || {},
         arabic: t.arabic || '',
         ayah: t.ayah || null,
+        reference: t.reference || null,
         ts: t.timestamp || new Date().toISOString(),
         order: ++segmentOrder
       });
@@ -1333,6 +2224,75 @@ if (langModal) {
   langModal.addEventListener('click', (e) => {
     if (e.target === langModal) closeLangModal();
   });
+}
+
+if (btnCloseAiModal) {
+  btnCloseAiModal.addEventListener('click', closeAiExplainModal);
+}
+if (aiExplainModal) {
+  aiExplainModal.addEventListener('click', (e) => {
+    if (e.target === aiExplainModal) closeAiExplainModal();
+  });
+}
+
+// Native Highlight-to-Explain selection tracker inside Khutbah cards
+function refreshTextSelectionExplainPill() {
+  if (!selectionExplainPill || !historyEl || typeof window.getSelection !== 'function') return;
+  try {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      hideSelectionExplainPill();
+      return;
+    }
+    const text = String(sel.toString() || '').trim();
+    if (text.length < 3 || text.length > 420) {
+      hideSelectionExplainPill();
+      return;
+    }
+    const anchorNode = sel.anchorNode;
+    const anchorEl = anchorNode && anchorNode.nodeType === 3 ? anchorNode.parentElement : anchorNode;
+    if (!anchorEl || typeof anchorEl.closest !== 'function') {
+      hideSelectionExplainPill();
+      return;
+    }
+    const cardEl = anchorEl.closest('.trans-card');
+    if (!cardEl || !historyEl.contains(cardEl)) {
+      hideSelectionExplainPill();
+      return;
+    }
+    const key = cardEl.getAttribute('data-seg-key');
+    activeSelectionPayload = { selectedText: text, segKeyVal: key };
+    selectionExplainPill.style.display = 'inline-flex';
+  } catch (_) {
+    hideSelectionExplainPill();
+  }
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  let selTimer = null;
+  const scheduleSelectionCheck = () => {
+    if (selTimer) clearTimeout(selTimer);
+    selTimer = setTimeout(refreshTextSelectionExplainPill, 110);
+  };
+  document.addEventListener('selectionchange', scheduleSelectionCheck);
+  document.addEventListener('mouseup', scheduleSelectionCheck);
+  document.addEventListener('touchend', scheduleSelectionCheck);
+}
+
+if (selectionExplainPill && typeof selectionExplainPill.addEventListener === 'function') {
+  const triggerSelectionExplain = (e) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    const snap = activeSelectionPayload ? Object.assign({}, activeSelectionPayload) : null;
+    if (snap && snap.selectedText) {
+      try {
+        if (window.getSelection) window.getSelection().removeAllRanges();
+      } catch (_) {}
+      openAiExplainModal(snap);
+    }
+  };
+  selectionExplainPill.addEventListener('mousedown', triggerSelectionExplain);
+  selectionExplainPill.addEventListener('click', triggerSelectionExplain);
 }
 
 // ═════════════════════════════════════════════
@@ -1375,6 +2335,7 @@ async function initLiveSession() {
           translations: item.translations || {},
           arabic: item.arabic || '',
           ayah: item.ayah || null,
+          reference: item.reference || null,
           ts: item.timestamp || new Date().toISOString(),
           order: ++segmentOrder
         });
@@ -1408,6 +2369,24 @@ if (typeof window !== 'undefined') {
     updateMobileStatus,
     scrollFeedToBottom,
     updateJumpLatestButton,
+    selectCard,
+    clearCardSelection,
+    toggleUniversalAudio,
+    playSingleCard,
+    stopPlayback,
+    handleReferenceDetectedMobile,
+    toggleCardCommentaryDrawer,
+    openAiExplainModal,
+    getAudioState: () => ({
+      playbackMode,
+      isAudioEnabled,
+      isSpeakingNow,
+      selectedCardKey,
+      currentPlayingKey,
+      pausedResumeKey,
+      lastCompletedContinuousKey,
+      orderedKeys: getOrderedSpeakableSegments().map(s => s.key)
+    }),
     getScrollState: () => ({
       userScrolledUp,
       unseenNewCards,

@@ -9,3 +9,4 @@ replicate-auditor/
 chatbot/sessions/
 data/sessions.json
 data/debug/
+data/scripture/

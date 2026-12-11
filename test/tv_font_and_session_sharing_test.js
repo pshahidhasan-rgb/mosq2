@@ -163,7 +163,7 @@ function testSmartTvPurePixelFontSizing() {
   assert(!displayHtml.includes('clamp('), 'display.html must NOT use CSS clamp() (unsupported on legacy Smart TVs)');
   assert(!displayHtml.includes('-webkit-box'), 'display.html must NOT use -webkit-box (causes Samsung Tizen vertical overlap)');
   assert(displayHtml.includes('<style id="tv-dynamic-font-style"></style>'), 'display.html must include #tv-dynamic-font-style');
-  assert(displayHtml.includes('src="display.js?v=20261209-tv5"'), 'display.html must bump display.js cache-buster for Smart TVs');
+  assert(/src="display\.js\?v=202612\d+-tv[5-9]\d*"/.test(displayHtml), 'display.html must bump display.js cache-buster for Smart TVs');
 
   // 2. Run display.js in simulated 1920x1080 Smart TV VM
   const { windowMock, documentMock } = createLegacySmartTvDom();

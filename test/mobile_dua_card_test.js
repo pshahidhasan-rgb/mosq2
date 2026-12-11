@@ -122,17 +122,17 @@ async function run() {
   assert.strictEqual(tokenMsg.translatedFull, 'O Allah, bless our children.');
   console.log('  PASS: SessionManager forwards originalFull + translatedFull to mobile attendees');
 
-  // 5. Check HTML/CSS card elements & hidden audio bar
+  // 5. Check HTML/CSS card elements, per-card play button & universal bottom audio bar
   const joinHtml = fs.readFileSync(path.join(ROOT, 'public/join.html'), 'utf8');
   assert(joinHtml.includes('class="trans-card live-card"'), 'join.html must include live card element');
   assert(joinHtml.includes('.trans-card-translation'), 'join.html must define .trans-card-translation');
   assert(joinHtml.includes('.trans-card-divider'), 'join.html must define .trans-card-divider');
   assert(joinHtml.includes('.trans-card-original'), 'join.html must define .trans-card-original');
-  assert(joinHtml.includes('<footer class="comp-player-bar" hidden aria-hidden="true" style="display: none;">'), 'join.html must keep audio bar hidden from mobile UI');
-  assert(joinHtml.includes('display: none !important;'), 'join.html CSS must force-hide .comp-player-bar');
-  assert(joinHtml.includes('id="btn-toggle-audio"'), 'join.html must preserve #btn-toggle-audio for future use');
-  assert(!joinHtml.includes('Audio off') && !joinHtml.includes('Tap play to stream audio') && !joinHtml.includes('earbuds') && !joinHtml.includes('Translations and audio'), 'join.html must not show audio/earbud UI text');
-  console.log('  PASS: Mobile card UI markup, CSS, and hidden audio bar verified');
+  assert(joinHtml.includes('class="comp-player-bar"'), 'join.html must include universal bottom audio bar');
+  assert(!joinHtml.includes('hidden aria-hidden="true"'), 'join.html universal audio bar must be visible');
+  assert(joinHtml.includes('id="btn-toggle-audio"'), 'join.html must include #btn-toggle-audio universal play button');
+  assert(joinHtml.includes('.trans-card.selected .btn-card-play'), 'join.html must reveal per-card play button when a card is selected');
+  console.log('  PASS: Mobile card UI markup, CSS, universal player bar, and per-card play styles verified');
 
   console.log('=== ALL MOBILE DU\'A CARD TESTS PASSED ===\n');
 }

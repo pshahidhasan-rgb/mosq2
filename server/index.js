@@ -17,6 +17,8 @@ const { STTService } = require('./services/sttService');
 const { TranslationService, hasArabicScript, isRawArabicLeak } = require('./services/translationService');
 const { TTSService } = require('./services/ttsService');
 const { QuranAIDetector } = require('./services/quranAiDetector');
+const { ScriptureDetector } = require('./services/scriptureDetector');
+const { ScriptureCommentaryService } = require('./services/scriptureCommentaryService');
 const authService = require('./services/authService');
 
 const PORT = process.env.PORT || 3000;
@@ -62,6 +64,17 @@ const translationService = new TranslationService(openrouterKey, process.env.DEE
 const ttsService = new TTSService(process.env.CARTESIA_API_KEY);
 const sttService = new STTService(process.env.GLADIA_API_KEYS || process.env.GLADIA_API_KEY);
 const quranAiDetector = new QuranAIDetector(openrouterKey, openrouterModel);
+const scriptureDetector = new ScriptureDetector({
+  openrouterKey,
+  openrouterModel,
+  autoLoad: process.env.NODE_ENV !== 'test'
+});
+const scriptureCommentary = new ScriptureCommentaryService({
+  translationService,
+  scriptureDetector,
+  openrouterKey,
+  openrouterModel
+});
 const sonioxService = require('./services/sonioxService');
 const latencyMetrics = require('./services/latencyMetrics');
 
@@ -132,6 +145,9 @@ async function processTranscript({ text, isFinal, source, sessionId }) {
   };
 
   const storedEntry = sessionManager.broadcastTranslations(targetSessionId, broadcastPayload);
+
+  // Post-translation non-blocking Quran & 6-Book Hadith detection (0 ms delay to live captions!)
+  triggerAsyncScriptureDetection(targetSessionId, storedEntry);
 
   // Step 4: Asynchronously translate ONLY other active/activated session languages and send follow-up patches
   const activeTargetLangs = Array.from(new Set([
@@ -504,6 +520,58 @@ const isCorruptOrMissingText = (str, targetL) => {
   return false;
 };
 
+/**
+ * Post-Translation Non-Blocking Quran (6,236 Ayahs) & Hadith (6 Canonical Books) Detector.
+ * Runs strictly AFTER live translation has already rendered on TV & Mobile (0 ms latency impact).
+ * When verified against the canonical corpus, attaches entry.reference and broadcasts REFERENCE_DETECTED.
+ */
+function triggerAsyncScriptureDetection(sessionId, entry) {
+  if (!sessionId || !entry || entry.reference) return;
+  const session = sessionManager.getSession(sessionId);
+  if (!session || session.status !== 'active') return;
+
+  const rawOriginal = (entry.arabic || '').trim();
+  const arabicText = hasArabicScript(rawOriginal) ? rawOriginal : '';
+  const englishText = (entry.translations && entry.translations.en)
+    ? entry.translations.en.trim()
+    : (!hasArabicScript(rawOriginal) ? rawOriginal : '');
+  if (arabicText.length < 8 && englishText.length < 16) return;
+
+  const checkKey = `${arabicText.length}:${englishText.length}`;
+  if (entry._scriptureCheckedKey === checkKey) return;
+  entry._scriptureCheckedKey = checkKey;
+
+  // Locate immediate previous finalized sentence for 2-sentence sliding window detection
+  let prevArabic = '';
+  let prevEnglish = '';
+  if (Array.isArray(session.transcripts) && session.transcripts.length >= 2) {
+    const idx = session.transcripts.lastIndexOf(entry);
+    const prev = idx > 0 ? session.transcripts[idx - 1] : null;
+    if (prev) {
+      prevArabic = (prev.arabic || '').trim();
+      prevEnglish = (prev.translations && prev.translations.en) ? prev.translations.en.trim() : '';
+    }
+  }
+
+  // Fire-and-forget async check; never throws or delays streaming pipeline
+  Promise.resolve()
+    .then(() => scriptureDetector.detect({ arabicText, englishText, prevArabic, prevEnglish }))
+    .then((reference) => {
+      if (!reference) return;
+      // Ensure session is still active and has not been cleared while async check ran
+      const liveSess = sessionManager.getSession(sessionId);
+      if (!liveSess || !Array.isArray(liveSess.transcripts) || !liveSess.transcripts.includes(entry)) return;
+      sessionManager.attachScriptureReference(sessionId, {
+        seq: entry.seq,
+        timestamp: entry.timestamp,
+        reference
+      });
+    })
+    .catch((err) => {
+      console.warn('[ScriptureDetector] Async detection warning:', err && err.message ? err.message : err);
+    });
+}
+
 // When a sentence is finalized by Soniox, save to session history for that specific session ONLY.
 // DO NOT broadcast LIVE_SUBTITLE here — the STREAMING_TOKEN with isFinal:true
 // already finalized the display paragraph. Broadcasting LIVE_SUBTITLE on top of it
@@ -551,10 +619,14 @@ sonioxService.on('sentence_finalized', ({ sessionId, lang, translatedText, final
       arabic: originalText,
       translations: { [lang]: resolvedTranslation },
       ayah: null,
+      reference: null,
       timestamp: ts
     };
     session.transcripts.push(existing);
   }
+
+  // Post-translation non-blocking Quran & 6-Book Hadith detection (0 ms delay to live captions!)
+  triggerAsyncScriptureDetection(sessionId, existing);
 
   // Single-flight translation queue per segment: prevent multiple gates from launching redundant jobs
   if (!existing._inFlightTargets) existing._inFlightTargets = new Set();
@@ -1010,7 +1082,9 @@ app.get('/api/status', (req, res) => {
       quranAiModel: isKeyActive(openrouterKey),
       cartesiaTTS: isKeyActive(process.env.CARTESIA_API_KEY),
       sonioxStreaming: sonioxService.isConfigured() && sonioxService.isStreaming(),
-      sonioxConfigured: sonioxService.isConfigured()
+      sonioxConfigured: sonioxService.isConfigured(),
+      scriptureDetector: scriptureDetector.getStats(),
+      qafAdapterConfigured: Boolean(scriptureCommentary.qafApiKey)
     },
     sonioxGates: sonioxService.getStatus(),
     latency: latencyMetrics.getSummary(),
@@ -1399,6 +1473,15 @@ function sendSessionFeed(session, req, res) {
   const stats = sessionManager.getSessionStats(session.id);
   const isLive = session.status === 'active';
 
+  const recentReferences = (session.transcripts || [])
+    .filter(t => t && t.reference)
+    .slice(-25)
+    .map(t => ({
+      seq: t.seq || null,
+      timestamp: t.timestamp || null,
+      reference: t.reference
+    }));
+
   res.json({
     sessionId: session.id,
     status: session.status,
@@ -1417,6 +1500,7 @@ function sendSessionFeed(session, req, res) {
     tvAudioEnabled: session.tvAudioEnabled,
     tvShowQr: session.tvShowQr !== undefined ? session.tvShowQr : true,
     transcripts,
+    recentReferences,
     stats,
     serverTime: new Date().toISOString()
   });
@@ -1461,6 +1545,136 @@ app.post('/api/session/:id/ping', (req, res) => {
   }
   const stats = sessionManager.getSessionStats(req.params.id);
   res.json({ success: true, stats });
+});
+
+// On-Demand Cached MP3 Speech Fallback for Mobile Attendees (LRU cached + in-flight deduplicated)
+const ttsAudioCache = new Map();
+const ttsInFlight = new Map();
+const MAX_TTS_CACHE_ITEMS = 150;
+
+app.post('/api/tts', async (req, res) => {
+  const rawText = (req.body && typeof req.body.text === 'string') ? req.body.text.trim() : '';
+  const lang = (req.body && typeof req.body.language === 'string' && req.body.language.trim())
+    ? req.body.language.trim().slice(0, 10)
+    : 'en';
+  if (!rawText) {
+    return res.status(400).json({ error: 'Text is required' });
+  }
+  const cleanText = rawText.slice(0, 600);
+  const cacheKey = `${lang}:${cleanText}`;
+
+  if (ttsAudioCache.has(cacheKey)) {
+    const cachedBuf = ttsAudioCache.get(cacheKey);
+    // Refresh LRU order
+    ttsAudioCache.delete(cacheKey);
+    ttsAudioCache.set(cacheKey, cachedBuf);
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.send(cachedBuf);
+  }
+
+  try {
+    let pending = ttsInFlight.get(cacheKey);
+    if (!pending) {
+      pending = ttsService.generateMp3Buffer(cleanText, lang)
+        .finally(() => ttsInFlight.delete(cacheKey));
+      ttsInFlight.set(cacheKey, pending);
+    }
+    const mp3Buf = await pending;
+    if (!mp3Buf || mp3Buf.length < 128) {
+      return res.status(503).json({ error: 'Cloud TTS unavailable' });
+    }
+    ttsAudioCache.set(cacheKey, mp3Buf);
+    while (ttsAudioCache.size > MAX_TTS_CACHE_ITEMS) {
+      const oldestKey = ttsAudioCache.keys().next().value;
+      ttsAudioCache.delete(oldestKey);
+    }
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.send(mp3Buf);
+  } catch (err) {
+    return res.status(500).json({ error: 'TTS synthesis failed' });
+  }
+});
+
+// Simple per-IP sliding window rate limiter for public mobile commentary & AI endpoints
+const scriptureRateBuckets = new Map();
+function allowScriptureRequest(req, maxPerMin = 45) {
+  const ip = req.ip || (req.connection && req.connection.remoteAddress) || 'unknown';
+  const now = Date.now();
+  let bucket = scriptureRateBuckets.get(ip);
+  if (!bucket || now - bucket.windowStart > 60000) {
+    bucket = { windowStart: now, count: 1 };
+    scriptureRateBuckets.set(ip, bucket);
+    if (scriptureRateBuckets.size > 2000) {
+      const oldest = scriptureRateBuckets.keys().next().value;
+      scriptureRateBuckets.delete(oldest);
+    }
+    return true;
+  }
+  bucket.count += 1;
+  return bucket.count <= maxPerMin;
+}
+
+// On-Demand Authentic Tafsir / Hadith Sharh (with book citation + localized translation + AI fallback)
+app.post('/api/scripture/explain', async (req, res) => {
+  if (!allowScriptureRequest(req, 45)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+  }
+  const body = req.body || {};
+  const kind = body.kind === 'hadith' ? 'hadith' : (body.kind === 'quran' ? 'quran' : '');
+  if (!kind) {
+    return res.status(400).json({ error: 'Valid scripture kind ("quran" or "hadith") is required.' });
+  }
+  try {
+    const result = await scriptureCommentary.getAuthenticCommentary({
+      kind,
+      surah: body.surah,
+      ayah: body.ayah,
+      book: body.book,
+      number: body.number,
+      grade: body.grade,
+      canonicalArabic: typeof body.canonicalArabic === 'string' ? body.canonicalArabic.slice(0, 700) : '',
+      canonicalEnglish: typeof body.canonicalEnglish === 'string' ? body.canonicalEnglish.slice(0, 700) : '',
+      cardText: typeof body.cardText === 'string' ? body.cardText.slice(0, 700) : '',
+      language: typeof body.language === 'string' ? body.language.trim().slice(0, 10) : 'en'
+    });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unable to load commentary right now.' });
+  }
+});
+
+// On-Demand Simple Everyday AI Explanation (for commentary simplification, selected card, or highlighted text)
+app.post('/api/scripture/ai-explain', async (req, res) => {
+  if (!allowScriptureRequest(req, 45)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+  }
+  const body = req.body || {};
+  const text = typeof body.text === 'string' ? body.text.trim().slice(0, 800) : '';
+  const selectedText = typeof body.selectedText === 'string' ? body.selectedText.trim().slice(0, 450) : '';
+  const contextArabic = typeof body.contextArabic === 'string' ? body.contextArabic.trim().slice(0, 500) : '';
+  const existingCommentary = typeof body.existingCommentary === 'string' ? body.existingCommentary.trim().slice(0, 900) : '';
+  const referenceLabel = typeof body.referenceLabel === 'string' ? body.referenceLabel.trim().slice(0, 120) : '';
+  const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim().slice(0, 10) : 'en';
+
+  if (!text && !selectedText && !contextArabic) {
+    return res.status(400).json({ error: 'Please provide text or highlighted selection to explain.' });
+  }
+
+  try {
+    const result = await scriptureCommentary.getSimpleAiExplanation({
+      text,
+      selectedText,
+      contextArabic,
+      referenceLabel,
+      existingCommentary,
+      language
+    });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return res.status(500).json({ error: 'Unable to generate AI explanation right now.' });
+  }
 });
 
 // WebSocket Connection Handler
@@ -1798,4 +2012,4 @@ if (!process.env.VERCEL) {
   });
 }
 
-module.exports = { app, server, sessionManager, sttService };
+module.exports = { app, server, sessionManager, sttService, scriptureDetector, scriptureCommentary };

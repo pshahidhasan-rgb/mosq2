@@ -1,0 +1,286 @@
+/**
+ * Automated Verification Suite for:
+ *  1. Local 6,236-Ayah Quran & 6-Book (Kutub al-Sittah) Hadith Detector
+ *  2. 11-Language Reference Localization
+ *  3. Post-Translation Async WS REFERENCE_DETECTED + HTTP /feed recentReferences
+ *  4. Authentic Commentary (/api/scripture/explain) & Simple AI Explain (/api/scripture/ai-explain)
+ *  5. Smart TV & Mobile Markup Invariants
+ */
+
+'use strict';
+
+process.env.NODE_ENV = 'test';
+process.env.PORT = '0';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const WebSocket = require('ws');
+
+const {
+  SUPPORTED_LANGS,
+  formatQuranReference,
+  formatHadithReference,
+  buildLocalizedReferenceLabels
+} = require('../server/services/scriptureLocalization');
+const { ScriptureDetector } = require('../server/services/scriptureDetector');
+const { app, server, sessionManager, scriptureDetector } = require('../server/index');
+const authService = require('../server/services/authService');
+
+function httpRequest(port, method, reqPath, body = null, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const payload = body ? JSON.stringify(body) : null;
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: reqPath,
+      method,
+      headers: {
+        ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+        ...headers
+      }
+    }, (res) => {
+      let data = '';
+      res.on('data', chunk => { data += chunk; });
+      res.on('end', () => {
+        let json = null;
+        try { json = JSON.parse(data); } catch (_) {}
+        resolve({ status: res.statusCode, body: data, json });
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('Timed out waiting for WS message'));
+    }, timeoutMs);
+    function onMsg(raw) {
+      let msg = null;
+      try { msg = JSON.parse(raw.toString()); } catch (_) { return; }
+      if (predicate(msg)) {
+        cleanup();
+        resolve(msg);
+      }
+    }
+    function cleanup() {
+      clearTimeout(timer);
+      ws.off('message', onMsg);
+    }
+    ws.on('message', onMsg);
+  });
+}
+
+(async () => {
+  console.log('\n=== 1. Testing 11-Language Scripture Localization ===');
+  assert.strictEqual(SUPPORTED_LANGS.length, 11, 'Expected 11 supported Mishkah languages');
+  const qLabels = buildLocalizedReferenceLabels({ kind: 'quran', surah: 2, ayah: 286 });
+  const hLabels = buildLocalizedReferenceLabels({ kind: 'hadith', book: 'bukhari', number: 1, grade: 'sahih' });
+  for (const lang of SUPPORTED_LANGS) {
+    assert.ok(qLabels[lang] && qLabels[lang].includes('2:286'), `Missing Quran localized label for ${lang}`);
+    assert.ok(hLabels[lang] && hLabels[lang].includes('#1'), `Missing Hadith localized label for ${lang}`);
+  }
+  assert.strictEqual(formatQuranReference(2, 286, 'tr'), 'Bakara Suresi 2:286');
+  assert.strictEqual(formatQuranReference(2, 286, 'ur'), 'سورۃ البقرة 2:286');
+  assert.strictEqual(formatHadithReference('bukhari', 1, 'sahih', 'en'), 'Sahih al-Bukhari #1 • Sahih');
+  assert.strictEqual(formatHadithReference('bukhari', 1, 'sahih', 'ur'), 'صحیح بخاری #1 • صحیح');
+  assert.strictEqual(formatHadithReference('tirmidhi', 1987, 'hasan', 'tr'), 'Sünen-i Tirmizî #1987 • Hasen');
+  console.log('✓ All 11 languages verified for Quran & all 6 Hadith books');
+
+  console.log('\n=== 2. Testing Local 6,236-Ayah & 6-Book Hadith Detection ===');
+  const detector = new ScriptureDetector({ enableLlmVerifier: false });
+  const stats = await detector.ensureLoaded();
+  assert.ok(stats.quranCount >= 6236, `Expected 6236 Quran verses, got ${stats.quranCount}`);
+  assert.ok(stats.hadithCount >= 30000, `Expected >= 30,000 Sahih/Hasan Hadiths, got ${stats.hadithCount}`);
+
+  // Quran Arabic + English + Ayat al-Kursi disambiguation + 2-sentence sliding window
+  const q1 = await detector.detect({
+    arabicText: 'لا يكلف الله نفسا إلا وسعها لها ما كسبت وعليها ما اكتسبت',
+    englishText: 'Allah does not burden a soul beyond that it can bear.'
+  });
+  assert.strictEqual(q1 && q1.refId, 'quran:2:286', 'Should detect Surah Al-Baqarah 2:286');
+
+  const qKursi = await detector.detect({
+    arabicText: 'الله لا إله إلا هو الحي القيوم لا تأخذه سنة ولا نوم',
+    englishText: 'Allah - there is no deity except Him, the Ever-Living, the Sustainer of all existence.'
+  });
+  assert.strictEqual(qKursi && qKursi.refId, 'quran:2:255', 'Ayat al-Kursi must match 2:255 (not 3:2)');
+
+  const qEn = await detector.detect({
+    arabicText: '',
+    englishText: 'By time, indeed mankind is in loss, except for those who have believed and done righteous deeds.'
+  });
+  assert.ok(qEn && qEn.kind === 'quran' && qEn.surah === 103, 'Should detect Surah Al-Asr from English alone');
+
+  const qWindow = await detector.detect({
+    prevArabic: 'لا يكلف الله نفسا',
+    arabicText: 'إلا وسعها لها ما كسبت وعليها ما اكتسبت'
+  });
+  assert.strictEqual(qWindow && qWindow.refId, 'quran:2:286', '2-sentence sliding window must catch split verses');
+
+  // 6-Book Hadiths (Bukhari, Muslim, Tirmidhi, English-only)
+  const hBukhari1 = await detector.detect({
+    arabicText: 'إنما الأعمال بالنيات وإنما لكل امرئ ما نوى',
+    englishText: 'Actions are only by intentions, and every person will have only what they intended.'
+  });
+  assert.strictEqual(hBukhari1 && hBukhari1.refId, 'hadith:bukhari:1', 'Must prioritize Sahih al-Bukhari #1');
+
+  const hBukhari10 = await detector.detect({
+    arabicText: 'المسلم من سلم المسلمون من لسانه ويده'
+  });
+  assert.strictEqual(hBukhari10 && hBukhari10.refId, 'hadith:bukhari:10', 'Should detect Sahih al-Bukhari #10');
+
+  const hMuslim = await detector.detect({
+    arabicText: 'الدين النصيحة قلنا لمن قال لله ولكتابه ولرسوله ولأئمة المسلمين وعامتهم'
+  });
+  assert.strictEqual(hMuslim && hMuslim.refId, 'hadith:muslim:196', 'Must detect Sahih Muslim #196 for Ad-Deen An-Nasihah');
+
+  const hNasai = await detector.detect({
+    arabicText: 'إنما الدين النصيحة قالوا لمن يا رسول الله قال لله ولكتابه ولرسوله'
+  });
+  assert.ok(hNasai && hNasai.kind === 'hadith' && (hNasai.book === 'nasai' || hNasai.book === 'muslim'), 'Should detect authentic narration for Ya Rasul Allah variant');
+
+  const hTirmidhi = await detector.detect({
+    arabicText: 'اتق الله حيثما كنت وأتبع السيئة الحسنة تمحها وخالق الناس بخلق حسن'
+  });
+  assert.strictEqual(hTirmidhi && hTirmidhi.refId, 'hadith:tirmidhi:1987', 'Should detect Jami at-Tirmidhi #1987');
+
+  const hEn = await detector.detect({
+    arabicText: '',
+    englishText: 'The reward of deeds depends upon the intentions and every person will get the reward according to what he has intended.'
+  });
+  assert.strictEqual(hEn && hEn.refId, 'hadith:bukhari:1', 'Should detect Bukhari #1 from English alone');
+
+  // Negative & Da'if Suppression (ZERO false positives on mosque screens!)
+  assert.strictEqual(await detector.detect({ arabicText: 'بسم الله الرحمن الرحيم', englishText: 'In the name of Allah, the Most Gracious, the Most Merciful.' }), null, 'Must NOT tag Bismillah');
+  assert.strictEqual(await detector.detect({ arabicText: 'أعوذ بالله من الشيطان الرجيم' }), null, 'Must NOT tag Ta-awwudh');
+  assert.strictEqual(await detector.detect({ arabicText: 'الحمد لله رب العالمين والصلاة والسلام على رسول الله أما بعد أيها الإخوة الكرام' }), null, 'Must NOT tag Khutbah opening praise as Al-Fatihah 1:2');
+  assert.strictEqual(await detector.detect({ arabicText: 'طلب العلم فريضة على كل مسلم' }), null, 'Must NOT tag Daif Hadith on live screen');
+  assert.strictEqual(await detector.detect({ englishText: 'Please silence your mobile phones and park neatly outside the mosque.' }), null, 'Must NOT tag ordinary announcements');
+  console.log('✓ Detection precision, book priority, sliding window, and negative guards passed 100%');
+
+  console.log('\n=== 3. Testing Live Server WS REFERENCE_DETECTED + REST Commentary APIs ===');
+  await scriptureDetector.ensureLoaded();
+  if (!server.listening) {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  }
+  const port = server.address().port;
+  const adminToken = authService.issueAdminToken();
+  const authHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  const created = await httpRequest(port, 'POST', '/api/session/create', {
+    mosqueName: 'Masjid Verification Test',
+    primaryLanguage: 'en'
+  }, authHeaders);
+  assert.strictEqual(created.status, 200);
+  const sid = created.json.id;
+
+  const started = await httpRequest(port, 'POST', `/api/session/${sid}/start`, {}, authHeaders);
+  assert.strictEqual(started.status, 200);
+
+  const tvWs = new WebSocket(`ws://127.0.0.1:${port}/ws?session=${encodeURIComponent(sid)}&role=tv&lang=en`);
+  const mobileWs = new WebSocket(`ws://127.0.0.1:${port}/ws?session=${encodeURIComponent(sid)}&role=attendee&lang=ur`);
+  await Promise.all([
+    new Promise(r => tvWs.once('open', r)),
+    new Promise(r => mobileWs.once('open', r))
+  ]);
+  tvWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: sid, role: 'tv', language: 'en' }));
+  mobileWs.send(JSON.stringify({ type: 'JOIN_ROOM', sessionId: sid, role: 'attendee', language: 'ur' }));
+  await new Promise(r => setTimeout(r, 120));
+
+  // Inject Quran 2:286 and assert BOTH TV and Mobile receive REFERENCE_DETECTED asynchronously
+  const tvQuranRefPromise = waitForWsMessage(tvWs, m => m.type === 'REFERENCE_DETECTED' && m.reference && m.reference.refId === 'quran:2:286', 10000);
+  const mobQuranRefPromise = waitForWsMessage(mobileWs, m => m.type === 'REFERENCE_DETECTED' && m.reference && m.reference.refId === 'quran:2:286', 10000);
+  const inj1 = await httpRequest(port, 'POST', `/api/session/${sid}/inject-text`, {
+    text: 'لا يكلف الله نفسا إلا وسعها لها ما كسبت وعليها ما اكتسبت'
+  }, authHeaders);
+  assert.strictEqual(inj1.status, 200);
+
+  const [tvRef1, mobRef1] = await Promise.all([tvQuranRefPromise, mobQuranRefPromise]);
+  assert.strictEqual(tvRef1.reference.labels.en, 'Surah Al-Baqarah 2:286');
+  assert.strictEqual(mobRef1.reference.labels.ur, 'سورۃ البقرة 2:286');
+
+  // Inject Bukhari #1 Hadith
+  const tvHadithRefPromise = waitForWsMessage(tvWs, m => m.type === 'REFERENCE_DETECTED' && m.reference && m.reference.refId === 'hadith:bukhari:1', 10000);
+  const inj2 = await httpRequest(port, 'POST', `/api/session/${sid}/inject-text`, {
+    text: 'إنما الأعمال بالنيات وإنما لكل امرئ ما نوى'
+  }, authHeaders);
+  assert.strictEqual(inj2.status, 200);
+  const tvRef2 = await tvHadithRefPromise;
+  assert.strictEqual(tvRef2.reference.labels.en, 'Sahih al-Bukhari #1 • Sahih');
+  assert.strictEqual(tvRef2.reference.labels.tr, 'Sahih-i Buhârî #1 • Sahih');
+
+  // Verify HTTP /feed includes recentReferences for HTTP-polling Smart TVs
+  const feedRes = await httpRequest(port, 'GET', `/api/session/${sid}/feed`);
+  assert.strictEqual(feedRes.status, 200);
+  assert.ok(Array.isArray(feedRes.json.recentReferences) && feedRes.json.recentReferences.length >= 2, 'HTTP /feed must expose recentReferences');
+
+  // Verify /api/scripture/explain (authentic book sources)
+  const expQ = await httpRequest(port, 'POST', '/api/scripture/explain', {
+    kind: 'quran',
+    surah: 2,
+    ayah: 286,
+    language: 'en'
+  });
+  assert.strictEqual(expQ.status, 200);
+  assert.strictEqual(expQ.json.success, true);
+  assert.strictEqual(expQ.json.sourceType, 'authentic_book', 'Quran commentary must load from authentic Quran.com/Ibn Kathir source');
+  assert.ok(expQ.json.explanation && expQ.json.explanation.length > 40);
+
+  const expH = await httpRequest(port, 'POST', '/api/scripture/explain', {
+    kind: 'hadith',
+    book: 'bukhari',
+    number: 1,
+    grade: 'sahih',
+    canonicalArabic: 'إنما الأعمال بالنيات وإنما لكل امرئ ما نوى',
+    language: 'ur'
+  });
+  assert.strictEqual(expH.status, 200);
+  assert.strictEqual(expH.json.success, true);
+  assert.strictEqual(expH.json.sourceType, 'authentic_book', 'Hadith commentary must load from authentic HadeethEnc Urdu source');
+  assert.ok(expH.json.explanation && expH.json.explanation.length > 40);
+
+  // Verify /api/scripture/ai-explain (returns clean 200 response for card or highlighted phrase)
+  const aiExp = await httpRequest(port, 'POST', '/api/scripture/ai-explain', {
+    text: 'Allah does not burden a soul beyond that it can bear.',
+    selectedText: 'burden a soul beyond that it can bear',
+    referenceLabel: 'Surah Al-Baqarah 2:286',
+    language: 'en'
+  });
+  assert.strictEqual(aiExp.status, 200);
+  assert.strictEqual(aiExp.json.success, true);
+  assert.ok(aiExp.json.explanation && aiExp.json.explanation.length > 15);
+  console.log('✓ Live WS REFERENCE_DETECTED, HTTP /feed, authentic book commentary & AI explain passed');
+
+  // Cleanup test session & sockets
+  tvWs.close();
+  mobileWs.close();
+  await httpRequest(port, 'DELETE', `/api/session/${sid}`, null, authHeaders);
+  await new Promise(r => server.close(r));
+
+  console.log('\n=== 4. Testing Smart TV & Mobile Markup Invariants ===');
+  const displayHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'display.html'), 'utf8');
+  assert.ok(displayHtml.includes('.tv-ref-pill'), 'display.html must style .tv-ref-pill');
+  assert.ok(!displayHtml.includes('clamp('), 'display.html must NOT use CSS clamp()');
+  assert.ok(!displayHtml.includes('-webkit-box'), 'display.html must NOT use -webkit-box');
+  assert.ok(!displayHtml.includes('card-explain-drawer'), 'TV display must NOT include interactive explanation drawers');
+
+  const joinHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'join.html'), 'utf8');
+  assert.ok(joinHtml.includes('selection-explain-pill'), 'join.html must include floating selection explain pill');
+  assert.ok(joinHtml.includes('ai-explain-modal'), 'join.html must include AI explanation bottom sheet');
+  assert.ok(joinHtml.includes('.card-explain-drawer'), 'join.html must style inline collapsible commentary drawer');
+  assert.ok(joinHtml.includes('.btn-card-ai'), 'join.html must style selected-card AI Explain button');
+  console.log('✓ Smart TV & Mobile markup invariants verified');
+
+  console.log('\n✅ ALL SCRIPTURE DETECTOR & COMMENTARY TESTS PASSED 100%!\n');
+  process.exit(0);
+})().catch((err) => {
+  console.error('\n❌ TEST FAILED:', err);
+  process.exit(1);
+});

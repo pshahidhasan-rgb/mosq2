@@ -363,6 +363,7 @@
     var arabicCurrentBase = clampNumber(22.4, vw * 0.021, 32.0);
     var transHistoryBase = clampNumber(15.2, vw * 0.0125, 19.2);
     var transCurrentBase = clampNumber(19.2, vw * 0.017, 26.4);
+    var refBadgeBase = clampNumber(12.5, vw * 0.0105, 15.5);
     var marginBase = 24.0;
 
     return {
@@ -374,6 +375,7 @@
       arabicCurrentPx: Math.round(arabicCurrentBase * totalScale * 10) / 10,
       transHistoryPx: Math.round(transHistoryBase * totalScale * 10) / 10,
       transCurrentPx: Math.round(transCurrentBase * totalScale * 10) / 10,
+      refBadgePx: Math.max(12, Math.round(refBadgeBase * totalScale * 10) / 10),
       itemMarginPx: Math.max(16, Math.round(marginBase * totalScale * 10) / 10)
     };
   }
@@ -433,7 +435,8 @@
       '#arabic-col .para-item.history { font-size: ' + m.arabicHistoryPx + 'px !important; line-height: 1.65 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
       '#arabic-col .para-item.current { font-size: ' + m.arabicCurrentPx + 'px !important; line-height: 1.65 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
       '#trans-col .para-item.history { font-size: ' + m.transHistoryPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
-      '#trans-col .para-item.current { font-size: ' + m.transCurrentPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n';
+      '#trans-col .para-item.current { font-size: ' + m.transCurrentPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
+      '.tv-ref-pill { font-size: ' + m.refBadgePx + 'px !important; }\n';
 
     try {
       var styleEl = document.getElementById ? document.getElementById('tv-dynamic-font-style') : null;
@@ -1078,6 +1081,114 @@
     return '';
   }
 
+  function getLocalizedRefLabel(reference, lang) {
+    if (!reference) return '';
+    var code = lang || targetLang || 'en';
+    if (reference.labels && reference.labels[code]) return reference.labels[code];
+    if (reference.labels && reference.labels.en) return reference.labels.en;
+    if (reference.reference) return reference.reference;
+    return '';
+  }
+
+  function getParagraphSpeechText(el) {
+    if (!el) return '';
+    if (el.querySelector) {
+      var textSpan = el.querySelector('.para-text');
+      if (textSpan) return textSpan.textContent || '';
+    }
+    return el.textContent || '';
+  }
+
+  function setParagraphSpeechText(el, text) {
+    if (!el) return;
+    var existingRef = el.querySelector ? el.querySelector('.tv-ref-row') : null;
+    if (!existingRef) {
+      el.textContent = text;
+      return;
+    }
+    var textSpan = el.querySelector('.para-text');
+    if (textSpan) {
+      textSpan.textContent = text;
+    } else {
+      el.innerHTML = '';
+      var span = document.createElement('span');
+      span.className = 'para-text';
+      span.textContent = text;
+      el.appendChild(span);
+      el.appendChild(existingRef);
+    }
+  }
+
+  function renderTvReferenceBadge(paraEl, reference, lang) {
+    if (!paraEl || !reference) return;
+    var label = getLocalizedRefLabel(reference, lang || targetLang);
+    if (!label) return;
+
+    // Preserve paragraph text inside .para-text so text updates never erase the badge
+    var existingSpan = paraEl.querySelector ? paraEl.querySelector('.para-text') : null;
+    var existingRow = paraEl.querySelector ? paraEl.querySelector('.tv-ref-row') : null;
+    if (!existingSpan) {
+      var rawText = paraEl.textContent || '';
+      if (existingRow && existingRow.parentNode) {
+        existingRow.parentNode.removeChild(existingRow);
+        rawText = paraEl.textContent || '';
+      }
+      paraEl.textContent = '';
+      existingSpan = document.createElement('span');
+      existingSpan.className = 'para-text';
+      existingSpan.textContent = rawText;
+      paraEl.appendChild(existingSpan);
+    } else if (existingRow && existingRow.parentNode) {
+      existingRow.parentNode.removeChild(existingRow);
+    }
+
+    var row = document.createElement('div');
+    row.className = 'tv-ref-row';
+    var pill = document.createElement('span');
+    var isQuran = reference.kind === 'quran';
+    pill.className = 'tv-ref-pill ' + (isQuran ? 'tv-ref-quran' : 'tv-ref-hadith');
+    var isRtlBadge = (lang || targetLang) === 'ar' || (lang || targetLang) === 'ur';
+    pill.style.direction = isRtlBadge ? 'rtl' : 'ltr';
+    if (isRtlBadge) {
+      pill.style.fontFamily = "'Amiri', 'Traditional Arabic', serif";
+    }
+    var m = computeTvTypographyMetrics();
+    pill.style.fontSize = m.refBadgePx + 'px';
+    pill.textContent = (isQuran ? '📖 ' : '📜 ') + label;
+    row.appendChild(pill);
+    paraEl.appendChild(row);
+    updateFeedVerticalPosition(m);
+  }
+
+  function handleReferenceDetected(payload) {
+    if (!payload || !payload.reference) return;
+    var seq = payload.seq || null;
+    var ts = payload.timestamp || null;
+    var seqKey = seq ? ('seq_' + seq) : (ts ? ('ts_' + String(ts).replace(/[^a-zA-Z0-9]/g, '')) : null);
+    var ref = payload.reference;
+
+    // 1. Update matching recentFeedItems entry so language switching preserves localized badges
+    var matchedItem = null;
+    if (seq) {
+      matchedItem = safeFind(recentFeedItems, function (it) { return it.seq === seq || it.seqKey === ('seq_' + seq); });
+    }
+    if (!matchedItem && ts) {
+      matchedItem = safeFind(recentFeedItems, function (it) { return it.timestamp === ts; });
+    }
+    if (matchedItem) {
+      matchedItem.reference = ref;
+    }
+
+    // 2. Attach localized badge directly onto the matching translation paragraph on TV
+    if (transFeed && seqKey) {
+      var targetEl = transFeed.querySelector('[data-seq="' + seqKey + '"]');
+      if (targetEl) {
+        renderTvReferenceBadge(targetEl, ref, targetLang);
+        scrollFeedsToBottom();
+      }
+    }
+  }
+
   function reRenderTranslationFeed() {
     clearActiveStreams();
     if (!transFeed) return;
@@ -1094,19 +1205,23 @@
         var isCurrent = (i === recentFeedItems.length - 1);
         var pTrans = document.createElement('div');
         pTrans.className = 'para-item ' + (isCurrent ? 'current' : 'history');
-        if (item.seq) {
-          pTrans.setAttribute('data-seq', 'seq_' + item.seq);
+        var itemKey = item.seqKey || (item.seq ? ('seq_' + item.seq) : null);
+        if (itemKey) {
+          pTrans.setAttribute('data-seq', itemKey);
         }
         applyTranslationParagraphStyle(pTrans);
         var text = getValidTranslationText(item.transObj, targetLang);
         pTrans.textContent = text || '…';
+        if (item.reference) {
+          renderTvReferenceBadge(pTrans, item.reference, targetLang);
+        }
         transFeed.appendChild(pTrans);
       }
       scrollFeedsToBottom();
     }
   }
 
-  function appendToFeed(arabicText, transObj, isLive, seqKey) {
+  function appendToFeed(arabicText, transObj, isLive, seqKey, reference, rawSeq, timestamp) {
     if (typeof isLive === 'undefined') isLive = true;
     if (!arabicText && !transObj) return;
 
@@ -1115,7 +1230,20 @@
     var phT = transFeed ? transFeed.querySelector('.idle-placeholder') : null;
     if (phT && phT.parentNode) phT.parentNode.removeChild(phT);
 
-    recentFeedItems.push({ arabicText: arabicText, transObj: transObj });
+    var parsedSeq = rawSeq || null;
+    if (!parsedSeq && seqKey && safeStartsWith(seqKey, 'seq_')) {
+      var n = parseInt(seqKey.slice(4), 10);
+      if (!isNaN(n)) parsedSeq = n;
+    }
+
+    recentFeedItems.push({
+      seq: parsedSeq,
+      seqKey: seqKey || null,
+      timestamp: timestamp || null,
+      arabicText: arabicText,
+      transObj: transObj,
+      reference: reference || null
+    });
     while (recentFeedItems.length > MAX_HISTORY) {
       recentFeedItems.shift();
     }
@@ -1167,6 +1295,9 @@
       }
       applyTranslationParagraphStyle(pTrans);
       pTrans.textContent = displayTrans || '…';
+      if (reference) {
+        renderTvReferenceBadge(pTrans, reference, targetLang);
+      }
       transFeed.appendChild(pTrans);
 
       if (displayTrans && isTvAudioEnabled && isLive && (!seqKey || !spokenSeqs[seqKey])) {
@@ -1192,6 +1323,7 @@
     var translated = data.translated;
     var seq = data.seq || 0;
     var timestamp = data.timestamp || null;
+    var reference = data.reference || null;
     var seqKey = seq ? ('seq_' + seq) : (timestamp ? ('ts_' + timestamp.replace(/[^a-zA-Z0-9]/g, '')) : null);
 
     if (!arabic && !translated && !translations) return;
@@ -1211,17 +1343,23 @@
       if (exA || exT) {
         if (exA && arabic) {
           applySourceParagraphStyle(exA, hasArabicScript(arabic) || sourceLang === 'ar' || sourceLang === 'ur');
-          exA.textContent = arabic;
+          setParagraphSpeechText(exA, arabic);
           exA.className = exA.className.replace(/\bstreaming\b/g, '').replace(/\s+/g, ' ');
         }
         if (exT && displayTrans) {
           applyTranslationParagraphStyle(exT);
-          exT.textContent = displayTrans;
+          setParagraphSpeechText(exT, displayTrans);
           exT.className = exT.className.replace(/\b(streaming|translating-placeholder)\b/g, '').replace(/\s+/g, ' ');
+          if (reference) {
+            renderTvReferenceBadge(exT, reference, targetLang);
+          }
           if (isTvAudioEnabled && isLive && !spokenSeqs[seqKey]) {
             spokenSeqs[seqKey] = true;
             playTvBrowserAudio(displayTrans, targetLang);
           }
+        }
+        if (reference) {
+          handleReferenceDetected({ seq: seq, timestamp: timestamp, reference: reference });
         }
         return;
       }
@@ -1258,28 +1396,30 @@
         }
       }
       var keepArabic = arabic && (sourceLang === 'ar' ? hasArabicScript(arabic) : safeTrim(arabic).length > 0);
-      recentFeedItems.push({ arabicText: keepArabic ? arabic : '', transObj: transObj });
+      recentFeedItems.push({ seq: seq || null, seqKey: seqKey || null, timestamp: timestamp || null, arabicText: keepArabic ? arabic : '', transObj: transObj, reference: reference || null });
       while (recentFeedItems.length > MAX_HISTORY) recentFeedItems.shift();
+      if (reference && streamingTrans) renderTvReferenceBadge(streamingTrans, reference, targetLang);
       return;
     }
 
     var normArabicIn = safeNormalizeMatch(arabic);
     var normTransIn = safeNormalizeMatch(displayTrans);
-    var arabicMatch = currentArabic && normArabicIn && safeNormalizeMatch(currentArabic.textContent) === normArabicIn;
-    var transMatch = currentTrans && normTransIn && safeNormalizeMatch(currentTrans.textContent) === normTransIn;
+    var arabicMatch = currentArabic && normArabicIn && safeNormalizeMatch(getParagraphSpeechText(currentArabic)) === normArabicIn;
+    var transMatch = currentTrans && normTransIn && safeNormalizeMatch(getParagraphSpeechText(currentTrans)) === normTransIn;
     if (arabicMatch || transMatch) {
       if (seqKey) {
         if (currentArabic) currentArabic.setAttribute('data-seq', seqKey);
         if (currentTrans) currentTrans.setAttribute('data-seq', seqKey);
       }
       var keepA = arabic && (sourceLang === 'ar' ? hasArabicScript(arabic) : safeTrim(arabic).length > 0);
-      recentFeedItems.push({ arabicText: keepA ? arabic : '', transObj: transObj });
+      recentFeedItems.push({ seq: seq || null, seqKey: seqKey || null, timestamp: timestamp || null, arabicText: keepA ? arabic : '', transObj: transObj, reference: reference || null });
       while (recentFeedItems.length > MAX_HISTORY) recentFeedItems.shift();
+      if (reference && currentTrans) renderTvReferenceBadge(currentTrans, reference, targetLang);
       return;
     }
 
     var validArabic = arabic && (sourceLang === 'ar' ? (hasArabicScript(arabic) ? arabic : '') : arabic);
-    appendToFeed(validArabic, transObj, isLive, seqKey);
+    appendToFeed(validArabic, transObj, isLive, seqKey, reference, seq, timestamp);
   }
 
   function handleStreamingToken(data) {
@@ -1415,18 +1555,19 @@
           currentTrans.className = currentTrans.className.replace(/\btranslating-placeholder\b/g, '').replace(/\s+/g, ' ');
           applyTranslationParagraphStyle(currentTrans);
           if (isReplacement) {
-            currentTrans.textContent = safeTrimStart(transContent);
+            setParagraphSpeechText(currentTrans, safeTrimStart(transContent));
           } else {
-            currentTrans.textContent = safeTrimStart(currentTrans.textContent + transContent);
+            setParagraphSpeechText(currentTrans, safeTrimStart(getParagraphSpeechText(currentTrans) + transContent));
           }
           if (seqKey && !currentTrans.getAttribute('data-seq')) {
             currentTrans.setAttribute('data-seq', seqKey);
           }
           if (isFinal) {
             currentTrans.className = currentTrans.className.replace(/\bstreaming\b/g, '').replace(/\s+/g, ' ');
-            if (isTvAudioEnabled && currentTrans.textContent && currentTrans.textContent !== '…' && (!seqKey || !spokenSeqs[seqKey])) {
+            var finalSpeechText = getParagraphSpeechText(currentTrans);
+            if (isTvAudioEnabled && finalSpeechText && finalSpeechText !== '…' && (!seqKey || !spokenSeqs[seqKey])) {
               if (seqKey) spokenSeqs[seqKey] = true;
-              playTvBrowserAudio(currentTrans.textContent, targetLang);
+              playTvBrowserAudio(finalSpeechText, targetLang);
             }
           }
         }
@@ -1515,11 +1656,14 @@
       if (item) {
         item.transObj = safeAssign(item.transObj || {}, t.translations || {});
         if (!item.arabicText && t.arabic) item.arabicText = t.arabic;
+        if (t.reference) item.reference = t.reference;
       } else {
         recentFeedItems.push({
           seq: t.seq || (new Date()).getTime(),
+          seqKey: t.seq ? ('seq_' + t.seq) : null,
           arabicText: t.arabic || '',
           transObj: t.translations || {},
+          reference: t.reference || null,
           timestamp: t.timestamp
         });
         while (recentFeedItems.length > MAX_HISTORY) recentFeedItems.shift();
@@ -1767,6 +1911,9 @@
             if (data.seq && data.seq > lastSeqReceived) lastSeqReceived = data.seq;
             handleIncomingSpeech(data, true);
           }
+          if (data.type === 'REFERENCE_DETECTED') {
+            handleReferenceDetected(data);
+          }
         } catch (_) {}
       };
 
@@ -1878,6 +2025,7 @@
                   translations: item.translations,
                   translated: (item.translations && item.translations[targetLang]) || '',
                   ayah: item.ayah,
+                  reference: item.reference || null,
                   timestamp: item.timestamp
                 }, true);
               }
@@ -1889,7 +2037,15 @@
               var sKey = it.seq ? ('seq_' + it.seq) : it.timestamp;
               if (sKey) seenKeys[sKey] = true;
               if (it.seq && it.seq > lastSeqReceived) lastSeqReceived = it.seq;
+              if (it.reference) {
+                handleReferenceDetected({ seq: it.seq, timestamp: it.timestamp, reference: it.reference });
+              }
             }
+          }
+        }
+        if (data.recentReferences && data.recentReferences.length > 0) {
+          for (var rIdx = 0; rIdx < data.recentReferences.length; rIdx++) {
+            handleReferenceDetected(data.recentReferences[rIdx]);
           }
         }
       });
@@ -1981,7 +2137,7 @@
             }
             var transObj = item.translations || (typeof item.translated === 'string' ? { en: item.translated } : item.translated);
             var itemSeqKey = item.seq ? ('seq_' + item.seq) : null;
-            appendToFeed(item.arabic, transObj, false, itemSeqKey);
+            appendToFeed(item.arabic, transObj, false, itemSeqKey, item.reference || null, item.seq || null, item.timestamp || null);
           }
         }
 
@@ -2114,7 +2270,9 @@
       applyTextAlign: applyTextAlign,
       applyTvFontSize: applyTvFontSize,
       computeTvTypographyMetrics: computeTvTypographyMetrics,
-      computeAutoLayoutScale: computeAutoLayoutScale
+      computeAutoLayoutScale: computeAutoLayoutScale,
+      handleReferenceDetected: handleReferenceDetected,
+      getLocalizedRefLabel: getLocalizedRefLabel
     };
   }
 })();
