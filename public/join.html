@@ -457,9 +457,22 @@
     .explain-actions-bar {
       display: flex;
       align-items: center;
-      justify-content: flex-end;
+      justify-content: space-between;
+      gap: 0.5rem;
       margin-top: 0.68rem;
+      flex-wrap: wrap;
     }
+    .explain-source-link {
+      display: none;
+      align-items: center;
+      gap: 0.25rem;
+      font-size: 0.71rem;
+      font-weight: 700;
+      color: #6ee7b7;
+      text-decoration: none;
+      opacity: 0.88;
+    }
+    .explain-source-link:hover { text-decoration: underline; opacity: 1; }
     .btn-explain-ai-simple {
       display: inline-flex;
       align-items: center;
@@ -799,6 +812,6 @@
     </div>
   </div>
 
-  <script src="join.js?v=20261211-scripture1"></script>
+  <script src="join.js?v=20261211-scripture2"></script>
 </body>
 </html>

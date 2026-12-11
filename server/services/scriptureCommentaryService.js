@@ -64,6 +64,7 @@ function stripHtmlClean(html) {
     .replace(/<\/h[1-6]>/gi, ':\n')
     .replace(/<\/p>|<br\s*\/?>|<\/div>|<\/li>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/^#{1,6}\s*/gm, '')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
@@ -111,17 +112,28 @@ class ScriptureCommentaryService {
       if (!trimmed || trimmed.includes('your_') || trimmed.includes('placeholder')) return '';
       return trimmed;
     };
-    this.openrouterKey = cleanKey(openrouterKey || process.env.OPENROUTER_API_KEY);
-    this.openrouterModel = openrouterModel || process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct';
+    // Primary AI Gateway: MixRoute (zero-markup, fast gemini-3.5-flash-lite primary + automatic Flash fallbacks)
+    this.mixrouteKey = cleanKey(process.env.MIXROUTE_API_KEY);
+    this.mixrouteBaseUrl = (process.env.MIXROUTE_BASE_URL || 'https://api.mixroute.ai/v1').replace(/\/+$/, '');
+    this.mixrouteModel = (process.env.MIXROUTE_MODEL || 'gemini-3.5-flash-lite').trim();
+    this.mixrouteFallbackModels = Array.from(new Set([
+      this.mixrouteModel,
+      'qwen3.6-flash',
+      'deepseek-v4-flash'
+    ]));
+
+    this.geminiKey = cleanKey(process.env.GEMINI_API_KEY);
+    this.geminiModel = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
     this.groqKey = cleanKey(process.env.GROQ_API_KEY);
     this.groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
     this.openaiKey = cleanKey(process.env.OPENAI_API_KEY);
     this.openaiModel = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-    this.geminiKey = cleanKey(process.env.GEMINI_API_KEY);
-    this.geminiModel = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+    this.openrouterKey = cleanKey(openrouterKey || process.env.OPENROUTER_API_KEY);
+    this.openrouterModel = openrouterModel || process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct';
 
+    // Classical Islamic Library API: Qaf.ai (official OpenAPI v1: https://api.qaf.ai/v1/search)
     this.qafApiKey = cleanKey(process.env.QAF_API_KEY);
-    this.qafApiUrl = (process.env.QAF_API_URL || 'https://qaf.ai/api/v1/search').trim();
+    this.qafApiUrl = (process.env.QAF_API_URL || 'https://api.qaf.ai/v1/search').trim();
 
     this.translationService = translationService;
     this.scriptureDetector = scriptureDetector;
@@ -277,36 +289,153 @@ class ScriptureCommentaryService {
   }
 
   /**
-   * Optional pluggable Qaf.ai classical-book commentary adapter.
-   * Automatically activates as soon as QAF_API_KEY is added to .env.
+   * Qaf.ai Classical Islamic Library adapter (Official OpenAPI v1: POST https://api.qaf.ai/v1/search).
+   * Strict schema compliance: only sends valid fields (query, filters.genres, limit, locale) to avoid 422.
+   * Uses genre filtering ("hadith-commentary" / "quran-commentary"), verifies Arabic text relevance,
+   * translates classical Arabic commentary into the attendee's chosen language, and preserves exact book/page citations.
    */
-  async _fetchQafCommentary(referenceLabel, canonicalArabic, language) {
+  async _fetchQafCommentary({ kind = 'hadith', canonicalArabic = '', canonicalEnglish = '', referenceLabel = '', language = 'en' } = {}) {
     if (!this.qafApiKey) return null;
+
+    // Clean Arabic core phrase for high-precision hybrid retrieval on Qaf.ai
+    const arCore = (canonicalArabic || '')
+      .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+      .replace(/^.*?(?:قال رسول الله|قال النبي|صلى الله عليه وسلم)\s*(?:قال|يقول)?\s*[:«"']?\s*/, '')
+      .replace(/[^\u0600-\u06FF\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260);
+
+    const queryText = arCore.length >= 10
+      ? arCore
+      : (canonicalEnglish || referenceLabel || '').trim().slice(0, 260);
+    if (!queryText) return null;
+
+    const genre = kind === 'quran' ? 'quran-commentary' : 'hadith-commentary';
+    const qafLocale = language === 'ar' ? 'ar' : 'en';
+
     try {
-      const data = await fetchJsonTimeout(this.qafApiUrl, {
+      const fetchQafOnce = () => fetchJsonTimeout(this.qafApiUrl, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${this.qafApiKey}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          query: `${referenceLabel} ${(canonicalArabic || '').slice(0, 180)}`.trim(),
-          language
+          query: queryText,
+          filters: { genres: [genre] },
+          limit: 3,
+          locale: qafLocale
         })
-      }, 4500);
-      if (data && data.explanation) {
-        return {
-          sourceType: 'authentic_book',
-          sourceBook: data.citation || 'Qaf.ai Classical Library',
-          explanation: truncateCleanly(stripHtmlClean(data.explanation), 950)
-        };
+      }, 8500);
+
+      let data = await fetchQafOnce();
+      if (!data) {
+        data = await fetchQafOnce();
       }
-    } catch (_) {}
-    return null;
+
+      const results = data && Array.isArray(data.results) ? data.results : [];
+      if (results.length === 0) return null;
+
+      // Pick the strongest classical passage that genuinely overlaps the core Arabic words
+      const normBasic = (s) => String(s || '')
+        .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+        .replace(/[إأآٱ]/g, 'ا')
+        .replace(/ة/g, 'ه')
+        .replace(/ى/g, 'ي')
+        .replace(/[^\u0621-\u064A\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const queryWords = normBasic(arCore).split(' ').filter(w => w.length >= 3);
+      let chosen = null;
+      let bestHits = -1;
+
+      for (const item of results) {
+        if (!item || !item.text || item.text.trim().length < 40) continue;
+        if (queryWords.length >= 3) {
+          const itemNorm = normBasic(item.text);
+          let hits = 0;
+          for (const w of queryWords) {
+            if (itemNorm.includes(w)) hits++;
+          }
+          if (hits > bestHits) {
+            bestHits = hits;
+            chosen = item;
+          }
+        } else if (!chosen) {
+          chosen = item;
+        }
+      }
+
+      if (!chosen) return null;
+      // Require at least 2 core Arabic word hits when Arabic text was searched (prevents off-topic citations)
+      if (queryWords.length >= 3 && bestHits < 2) return null;
+
+      const cleanArCommentary = truncateCleanly(stripHtmlClean(chosen.text), 950);
+      if (!cleanArCommentary) return null;
+
+      let finalText = cleanArCommentary;
+      if (language !== 'ar') {
+        finalText = await this._translateIfNeeded(cleanArCommentary, 'ar', language);
+      }
+
+      const bookTitle = language === 'ar'
+        ? ((chosen.book && (chosen.book.titleArabic || chosen.book.title)) || 'المكتبة التراثية')
+        : ((chosen.book && (chosen.book.title || chosen.book.titleArabic)) || 'Classical Library');
+      const authorName = language === 'ar'
+        ? (chosen.author && (chosen.author.nameArabic || chosen.author.name))
+        : (chosen.author && (chosen.author.name || chosen.author.nameArabic));
+      const firstPage = Array.isArray(chosen.pages) && chosen.pages[0] ? chosen.pages[0] : null;
+      const pageTag = firstPage && firstPage.page
+        ? (firstPage.vol ? ` (${firstPage.vol}/${firstPage.page})` : ` (p. ${firstPage.page})`)
+        : '';
+
+      const shortBook = bookTitle.length > 42 ? bookTitle.slice(0, 40).trim() + '…' : bookTitle;
+      const citationParts = [shortBook + pageTag];
+      if (authorName && authorName.length <= 28) citationParts.push(authorName);
+      citationParts.push('Qaf.ai');
+
+      return {
+        sourceType: 'authentic_book',
+        sourceBook: citationParts.join(' • '),
+        sourceUrl: chosen.url || null,
+        explanation: finalText
+      };
+    } catch (_) {
+      return null;
+    }
   }
 
   async _callLlm(systemPrompt, userPrompt, maxTokens = 360) {
-    // Provider priority: Gemini -> Groq -> OpenAI -> OpenRouter (tries next automatically if one returns 401/error)
+    // Provider priority: MixRoute (primary — zero-markup, gemini-3.5-flash-lite + Flash fallbacks)
+    // -> Gemini Direct -> Groq -> OpenAI -> OpenRouter
+    if (this.mixrouteKey) {
+      for (let i = 0; i < this.mixrouteFallbackModels.length; i++) {
+        const model = this.mixrouteFallbackModels[i];
+        // Reasoning-capable fallback models (qwen3.6-flash / deepseek-v4-flash) need extra token headroom
+        const effectiveMaxTokens = i === 0 ? maxTokens : Math.max(maxTokens, 520);
+        const data = await fetchJsonTimeout(`${this.mixrouteBaseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${this.mixrouteKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ],
+            temperature: 0.25,
+            max_tokens: effectiveMaxTokens
+          })
+        }, 9000);
+        const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        if (content && content.trim()) return content.trim();
+      }
+    }
+
     if (this.geminiKey) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.geminiModel)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`;
       const data = await fetchJsonTimeout(url, {
@@ -421,10 +550,25 @@ class ScriptureCommentaryService {
 
     if (kind === 'quran' && surah && ayah) {
       result = await this._fetchQuranTafsir(surah, ayah, lang);
+      if (!result && this.qafApiKey) {
+        result = await this._fetchQafCommentary({
+          kind: 'quran',
+          canonicalArabic: canonAr,
+          canonicalEnglish: canonEn || cardText,
+          referenceLabel,
+          language: lang
+        });
+      }
     } else if (kind === 'hadith') {
       result = await this._fetchHadeethEncSharh(canonAr, canonEn || cardText, lang, book);
       if (!result && this.qafApiKey) {
-        result = await this._fetchQafCommentary(referenceLabel, canonAr, lang);
+        result = await this._fetchQafCommentary({
+          kind: 'hadith',
+          canonicalArabic: canonAr,
+          canonicalEnglish: canonEn || cardText,
+          referenceLabel,
+          language: lang
+        });
       }
     }
 
@@ -452,6 +596,7 @@ class ScriptureCommentaryService {
       language: lang,
       sourceType: result.sourceType,
       sourceBook: result.sourceBook,
+      sourceUrl: result.sourceUrl || null,
       explanation: result.explanation
     };
 

@@ -1084,7 +1084,9 @@ app.get('/api/status', (req, res) => {
       sonioxStreaming: sonioxService.isConfigured() && sonioxService.isStreaming(),
       sonioxConfigured: sonioxService.isConfigured(),
       scriptureDetector: scriptureDetector.getStats(),
-      qafAdapterConfigured: Boolean(scriptureCommentary.qafApiKey)
+      qafAdapterConfigured: Boolean(scriptureCommentary.qafApiKey),
+      mixrouteAiConfigured: Boolean(scriptureCommentary.mixrouteKey),
+      mixrouteModel: scriptureCommentary.mixrouteKey ? scriptureCommentary.mixrouteModel : null
     },
     sonioxGates: sonioxService.getStatus(),
     latency: latencyMetrics.getSummary(),

@@ -151,6 +151,12 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
   });
   assert.strictEqual(hTirmidhi && hTirmidhi.refId, 'hadith:tirmidhi:1987', 'Should detect Jami at-Tirmidhi #1987');
 
+  const hTirmidhi2685 = await detector.detect({
+    arabicText: 'إن الله وملائكته وأهل السماوات والأرض حتى النملة في جحرها وحتى الحوت ليصلون على معلم الناس الخير',
+    englishText: 'Indeed, Allah and His angels and the inhabitants of the heavens and the earth send blessings upon the one who teaches people good.'
+  });
+  assert.strictEqual(hTirmidhi2685 && hTirmidhi2685.refId, 'hadith:tirmidhi:2685', 'Hadith containing "heavens and the earth" must detect Tirmidhi #2685, not a false Quran verse');
+
   const hEn = await detector.detect({
     arabicText: '',
     englishText: 'The reward of deeds depends upon the intentions and every person will get the reward according to what he has intended.'
@@ -246,7 +252,7 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
   assert.strictEqual(expH.json.sourceType, 'authentic_book', 'Hadith commentary must load from authentic HadeethEnc Urdu source');
   assert.ok(expH.json.explanation && expH.json.explanation.length > 40);
 
-  // Verify /api/scripture/ai-explain (returns clean 200 response for card or highlighted phrase)
+  // Verify /api/scripture/ai-explain (returns real MixRoute AI simple explanation when MIXROUTE_API_KEY is active)
   const aiExp = await httpRequest(port, 'POST', '/api/scripture/ai-explain', {
     text: 'Allah does not burden a soul beyond that it can bear.',
     selectedText: 'burden a soul beyond that it can bear',
@@ -255,8 +261,38 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
   });
   assert.strictEqual(aiExp.status, 200);
   assert.strictEqual(aiExp.json.success, true);
-  assert.ok(aiExp.json.explanation && aiExp.json.explanation.length > 15);
-  console.log('✓ Live WS REFERENCE_DETECTED, HTTP /feed, authentic book commentary & AI explain passed');
+  assert.ok(aiExp.json.explanation && aiExp.json.explanation.length > 35);
+  if (process.env.MIXROUTE_API_KEY) {
+    assert.strictEqual(aiExp.json.aiAvailable, true, 'MixRoute AI must be active when MIXROUTE_API_KEY is set');
+    assert.strictEqual(aiExp.json.sourceType, 'ai_simple', 'MixRoute must return real ai_simple explanation');
+  }
+
+  // Verify Qaf.ai classical library adapter directly when QAF_API_KEY is configured
+  const { scriptureCommentary } = require('../server/index');
+  if (process.env.QAF_API_KEY) {
+    const qafHit = await scriptureCommentary._fetchQafCommentary({
+      kind: 'hadith',
+      canonicalArabic: 'إنما الأعمال بالنيات وإنما لكل امرئ ما نوى',
+      referenceLabel: 'Sahih al-Bukhari #1',
+      language: 'en'
+    });
+    assert.ok(qafHit && qafHit.sourceType === 'authentic_book', 'Qaf.ai must return authentic_book commentary');
+    assert.ok(qafHit.sourceBook && qafHit.sourceBook.includes('Qaf.ai'), 'Qaf.ai citation must include Qaf.ai');
+    assert.ok(qafHit.sourceUrl && qafHit.sourceUrl.startsWith('https://qaf.ai/'), 'Qaf.ai must include direct passage URL');
+    assert.ok(qafHit.explanation && qafHit.explanation.length > 60, 'Qaf.ai must return translated explanation');
+  }
+
+  // Verify /api/status reports both Qaf.ai and MixRoute status flags cleanly
+  const statusRes = await httpRequest(port, 'GET', '/api/status');
+  assert.strictEqual(statusRes.status, 200);
+  if (process.env.QAF_API_KEY) {
+    assert.strictEqual(statusRes.json.providers.qafAdapterConfigured, true);
+  }
+  if (process.env.MIXROUTE_API_KEY) {
+    assert.strictEqual(statusRes.json.providers.mixrouteAiConfigured, true);
+    assert.strictEqual(statusRes.json.providers.mixrouteModel, 'gemini-3.5-flash-lite');
+  }
+  console.log('✓ Live WS REFERENCE_DETECTED, HTTP /feed, Quran.com, HadeethEnc, Qaf.ai & MixRoute AI passed');
 
   // Cleanup test session & sockets
   tvWs.close();

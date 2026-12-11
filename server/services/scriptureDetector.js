@@ -266,6 +266,9 @@ class ScriptureDetector {
       if (!trimmed || trimmed.includes('your_') || trimmed.includes('placeholder')) return '';
       return trimmed;
     };
+    this.mixrouteKey = cleanKey(process.env.MIXROUTE_API_KEY);
+    this.mixrouteBaseUrl = (process.env.MIXROUTE_BASE_URL || 'https://api.mixroute.ai/v1').replace(/\/+$/, '');
+    this.mixrouteModel = (process.env.MIXROUTE_MODEL || 'gemini-3.5-flash-lite').trim();
     this.openrouterKey = cleanKey(options.openrouterKey || process.env.OPENROUTER_API_KEY);
     this.openrouterModel = options.openrouterModel || process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct';
     this.groqKey = cleanKey(process.env.GROQ_API_KEY);
@@ -587,7 +590,10 @@ class ScriptureDetector {
       if (enTokens.length >= 5 && docEnTokens.length >= 4) {
         const runEn = longestContiguousRun(enTokens, docEnTokens, 1);
         const ovEn = countDistinctiveOverlap(enTokens, docEnTokens, EN_BOILERPLATE);
-        if (runEn >= 6 && ovEn.matched >= 3) {
+        // When Arabic original speech is present, require at least 2 shared Arabic words so generic English idioms
+        // (e.g. "of the heavens and the earth") never falsely tag a Hadith or sermon sentence as a Quran verse!
+        const arGateOk = arTokens.length < 4 || countDistinctiveOverlap(arTokens, docArTokens, AR_BOILERPLATE).matched >= 2;
+        if (arGateOk && runEn >= 6 && ovEn.matched >= 4) {
           matchedRun = Math.max(matchedRun, runEn);
           score = Math.max(score, Math.min(95, 76 + runEn * 1.8));
         }
@@ -681,6 +687,29 @@ class ScriptureDetector {
   }
 
   async _callStage2Llm(prompt, signal) {
+    if (this.mixrouteKey) {
+      try {
+        const res = await fetch(`${this.mixrouteBaseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${this.mixrouteKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: this.mixrouteModel,
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0,
+            max_tokens: 140
+          }),
+          signal
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+          if (raw) return raw;
+        }
+      } catch (_) {}
+    }
     if (this.geminiKey) {
       try {
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.geminiModel)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`, {
@@ -758,7 +787,7 @@ class ScriptureDetector {
    */
   async _detectViaVerifiedLlm(arabicText, englishText) {
     if (!this.enableLlmVerifier) return null;
-    if (!this.geminiKey && !this.groqKey && !this.openaiKey && !this.openrouterKey) return null;
+    if (!this.mixrouteKey && !this.geminiKey && !this.groqKey && !this.openaiKey && !this.openrouterKey) return null;
     if (process.env.NODE_ENV === 'test' && process.env.ENABLE_LIVE_LLM_IN_TEST !== '1') return null;
 
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -838,12 +867,15 @@ English: "${(englishText || '').slice(0, 350)}"`;
       return this.detectCache.get(cacheKey);
     }
 
-    // Stage 1A: Local 6,236-Ayah Quran check on current sentence
-    let result = this.matchQuranLocal(cleanAr, cleanEn);
-
-    // Stage 1B: Local 6-book Hadith check on current sentence
-    if (!result) {
-      result = this.matchHadithLocal(cleanAr, cleanEn);
+    // Stage 1A + 1B: Check BOTH local Quran (6,236 Ayahs) & 6-Book Hadith (30,942) indexes (<2ms total)
+    // and pick the higher-confidence canonical match (slight preference to Quran on ties when Hadith quotes Quran)
+    const qMatch = this.matchQuranLocal(cleanAr, cleanEn);
+    const hMatch = this.matchHadithLocal(cleanAr, cleanEn);
+    let result = null;
+    if (qMatch && hMatch) {
+      result = (hMatch.confidence > qMatch.confidence + 2) ? hMatch : qMatch;
+    } else {
+      result = qMatch || hMatch;
     }
 
     // Stage 1C: 2-sentence sliding window for long verses/Hadiths split across two cards

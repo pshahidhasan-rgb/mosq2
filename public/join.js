@@ -333,6 +333,7 @@ async function loadCardCommentary(segKeyVal, cardElOverride = null) {
   const simpleBox = cardEl.querySelector('.explain-simple-box');
   const simpleBody = cardEl.querySelector('.explain-simple-body');
   const simpleBtn = cardEl.querySelector('.btn-explain-ai-simple');
+  const sourceLinkEl = cardEl.querySelector('.explain-source-link');
   if (!drawer || !badgeEl || !bodyEl) return;
 
   const langAtRequest = currentLanguage;
@@ -352,6 +353,14 @@ async function loadCardCommentary(segKeyVal, cardElOverride = null) {
     badgeEl.textContent = `${isAuthentic ? '📚 ' : '🤖 '}${data.sourceBook || (isAuthentic ? 'Authentic Commentary' : 'AI-Assisted Explanation')}`;
     bodyEl.className = `explain-body ${RTL_LANGS.has(langAtRequest) ? 'rtl' : ''}`;
     bodyEl.textContent = data.explanation || 'Commentary is currently unavailable.';
+    if (sourceLinkEl) {
+      if (data.sourceUrl && /^https:\/\//i.test(data.sourceUrl)) {
+        sourceLinkEl.href = data.sourceUrl;
+        sourceLinkEl.style.display = 'inline-flex';
+      } else {
+        sourceLinkEl.style.display = 'none';
+      }
+    }
     if (simpleBtn) simpleBtn.disabled = false;
 
     const cachedSimple = simpleAiDrawerCache.get(`${segKeyVal}:${langAtRequest}`);
@@ -583,6 +592,7 @@ function buildCardElement(seg, cardNum = 0) {
       '<div class="explain-source-badge authentic"></div>' +
       '<div class="explain-body"></div>' +
       '<div class="explain-actions-bar">' +
+        '<a class="explain-source-link" target="_blank" rel="noopener noreferrer">View Book Source ↗</a>' +
         '<button type="button" class="btn-explain-ai-simple">✨ Explain Simply with AI</button>' +
       '</div>' +
       '<div class="explain-simple-box">' +
