@@ -76,6 +76,19 @@ function stripHtmlClean(html) {
     .trim();
 }
 
+function sanitizeSourceBook(label, fallback = 'Authentic Commentary') {
+  const cleaned = String(label || '')
+    // Strip any website/domain names or source portal branding
+    .replace(/\b(?:https?:\/\/)?(?:www\.)?(?:quran\.com|hadeethenc\.com|qaf\.ai|sunnah\.com|turath\.io|islamqa\.info|dorar\.net)\b/gi, '')
+    .replace(/\b(?:quran\.com|hadeethenc|qaf\.ai)\b/gi, '')
+    .replace(/\s*[•·|—–-]\s*$/g, '')
+    .replace(/^\s*[•·|—–-]\s*/g, '')
+    .replace(/\s*[•·]\s*[•·]\s*/g, ' • ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
+
 function truncateCleanly(text, maxChars = 1100) {
   const clean = (text || '').trim();
   if (clean.length <= maxChars) return clean;
@@ -199,9 +212,14 @@ class ScriptureCommentaryService {
       concise = await this._translateIfNeeded(concise, actualLang, language);
     }
 
+    let cleanBook = sanitizeSourceBook(sourceBook, nativeSpec.name);
+    if (/^ibn kathir/i.test(cleanBook)) {
+      cleanBook = `Tafsir ${cleanBook}`;
+    }
+
     return {
       sourceType: 'authentic_book',
-      sourceBook: `${sourceBook} • Quran.com`,
+      sourceBook: cleanBook,
       explanation: concise
     };
   }
@@ -276,10 +294,13 @@ class ScriptureCommentaryService {
       const shortAttr = (rawAttr && rawAttr.length <= 36)
         ? rawAttr
         : (book ? getHadithBookName(book, language) : '');
-      const attrPrefix = shortAttr ? `${shortAttr} • ` : '';
+      const cleanBook = sanitizeSourceBook(
+        shortAttr || (book ? getHadithBookName(book, language) : ''),
+        'Scholarly Hadith Commentary'
+      );
       return {
         sourceType: 'authentic_book',
-        sourceBook: `${attrPrefix}HadeethEnc.com`,
+        sourceBook: cleanBook,
         explanation: expText,
         grade: detail.grade || null
       };
@@ -394,12 +415,10 @@ class ScriptureCommentaryService {
       const shortBook = bookTitle.length > 42 ? bookTitle.slice(0, 40).trim() + '…' : bookTitle;
       const citationParts = [shortBook + pageTag];
       if (authorName && authorName.length <= 28) citationParts.push(authorName);
-      citationParts.push('Qaf.ai');
 
       return {
         sourceType: 'authentic_book',
-        sourceBook: citationParts.join(' • '),
-        sourceUrl: chosen.url || null,
+        sourceBook: sanitizeSourceBook(citationParts.join(' • '), 'Classical Scholarly Commentary'),
         explanation: finalText
       };
     } catch (_) {
@@ -595,8 +614,7 @@ class ScriptureCommentaryService {
       canonicalArabic: canonAr,
       language: lang,
       sourceType: result.sourceType,
-      sourceBook: result.sourceBook,
-      sourceUrl: result.sourceUrl || null,
+      sourceBook: sanitizeSourceBook(result.sourceBook, 'Authentic Commentary'),
       explanation: result.explanation
     };
 

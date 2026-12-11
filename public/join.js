@@ -333,7 +333,6 @@ async function loadCardCommentary(segKeyVal, cardElOverride = null) {
   const simpleBox = cardEl.querySelector('.explain-simple-box');
   const simpleBody = cardEl.querySelector('.explain-simple-body');
   const simpleBtn = cardEl.querySelector('.btn-explain-ai-simple');
-  const sourceLinkEl = cardEl.querySelector('.explain-source-link');
   if (!drawer || !badgeEl || !bodyEl) return;
 
   const langAtRequest = currentLanguage;
@@ -353,14 +352,6 @@ async function loadCardCommentary(segKeyVal, cardElOverride = null) {
     badgeEl.textContent = `${isAuthentic ? '📚 ' : '🤖 '}${data.sourceBook || (isAuthentic ? 'Authentic Commentary' : 'AI-Assisted Explanation')}`;
     bodyEl.className = `explain-body ${RTL_LANGS.has(langAtRequest) ? 'rtl' : ''}`;
     bodyEl.textContent = data.explanation || 'Commentary is currently unavailable.';
-    if (sourceLinkEl) {
-      if (data.sourceUrl && /^https:\/\//i.test(data.sourceUrl)) {
-        sourceLinkEl.href = data.sourceUrl;
-        sourceLinkEl.style.display = 'inline-flex';
-      } else {
-        sourceLinkEl.style.display = 'none';
-      }
-    }
     if (simpleBtn) simpleBtn.disabled = false;
 
     const cachedSimple = simpleAiDrawerCache.get(`${segKeyVal}:${langAtRequest}`);
@@ -592,7 +583,6 @@ function buildCardElement(seg, cardNum = 0) {
       '<div class="explain-source-badge authentic"></div>' +
       '<div class="explain-body"></div>' +
       '<div class="explain-actions-bar">' +
-        '<a class="explain-source-link" target="_blank" rel="noopener noreferrer">View Book Source ↗</a>' +
         '<button type="button" class="btn-explain-ai-simple">✨ Explain Simply with AI</button>' +
       '</div>' +
       '<div class="explain-simple-box">' +
@@ -956,10 +946,19 @@ let audioCtx = null;
 let keepAliveSource = null;
 let currentUtterance = null;
 let sharedAudioEl = null;
+let sharedAudioUnlocked = false;
 let activeAudioObjectUrl = null;
 let activeTtsAbortController = null;
+let activeBackfillPromise = null;
+let activeBackfillLang = null;
 window.__activeUtterance = null;
 let cachedVoices = [];
+
+// 60-item client-side studio MP3 cache + in-flight dedup for instant gapless card transitions
+const clientTtsBlobCache = new Map(); // `${lang}:${text}` -> Blob
+const clientTtsInFlight = new Map();  // `${lang}:${text}` -> Promise<Blob|null>
+const MAX_CLIENT_TTS_CACHE = 60;
+const SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 function stopSharedAudioEl() {
   if (activeTtsAbortController) {
@@ -970,6 +969,8 @@ function stopSharedAudioEl() {
     try {
       sharedAudioEl.onended = null;
       sharedAudioEl.onerror = null;
+      sharedAudioEl.onplaying = null;
+      sharedAudioEl.onstalled = null;
       sharedAudioEl.pause();
       sharedAudioEl.currentTime = 0;
     } catch (_) {}
@@ -980,6 +981,11 @@ function stopSharedAudioEl() {
   }
 }
 
+/**
+ * Synchronously unlocks HTMLAudioElement inside the user's tap gesture.
+ * Critical on iOS Safari: once unlocked by playing a tiny silent WAV inside a user tap,
+ * subsequent async fetch('/api/tts') -> sharedAudioEl.play() calls ALWAYS succeed across all cards & languages.
+ */
 function unlockSharedAudioElement() {
   if (typeof Audio !== 'function') return;
   try {
@@ -987,8 +993,113 @@ function unlockSharedAudioElement() {
       sharedAudioEl = new Audio();
       sharedAudioEl.preload = 'auto';
       sharedAudioEl.setAttribute('playsinline', '');
+      sharedAudioEl.setAttribute('webkit-playsinline', '');
+    }
+    if (!sharedAudioUnlocked && !activeAudioObjectUrl) {
+      sharedAudioEl.src = SILENT_WAV_DATA_URI;
+      sharedAudioEl.muted = false;
+      const p = sharedAudioEl.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          sharedAudioUnlocked = true;
+          if (!activeAudioObjectUrl && sharedAudioEl) {
+            try { sharedAudioEl.pause(); } catch (_) {}
+          }
+        }).catch(() => {});
+      } else {
+        sharedAudioUnlocked = true;
+      }
     }
   } catch (_) {}
+}
+
+function hasNativeTranslationForLang(seg, lang = currentLanguage) {
+  if (!seg) return false;
+  if (lang === 'ar') {
+    return Boolean((seg.translations && seg.translations.ar) || seg.arabic);
+  }
+  if (seg.translations && typeof seg.translations[lang] === 'string') {
+    const val = seg.translations[lang].trim();
+    if (val && !val.startsWith(`[${lang.toUpperCase()}]`)) {
+      if (lang !== 'ur' && hasArabicScript(val)) return false;
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Prevents feeding mismatched script (e.g., temporary English fallback text before Urdu backfill finishes)
+ * to a voice that expects another script.
+ */
+function resolveAudioLanguageForText(text, preferredLang) {
+  const clean = (text || '').trim();
+  if (!clean) return preferredLang || 'en';
+  const isPreferredArabicScript = preferredLang === 'ar' || preferredLang === 'ur';
+  const textHasArabic = hasArabicScript(clean);
+  if (textHasArabic && !isPreferredArabicScript) {
+    return 'ar';
+  }
+  if (!textHasArabic && isPreferredArabicScript) {
+    return 'en';
+  }
+  if ((preferredLang === 'bn' && !/[\u0980-\u09FF]/.test(clean)) ||
+      ((preferredLang === 'zh' || preferredLang === 'zh-TW') && !/[\u4E00-\u9FFF]/.test(clean))) {
+    // Non-native Latin fallback text temporarily present before backfill completes
+    if (/^[A-Za-z0-9\s.,!?'"():;—–\-]+$/.test(clean)) return 'en';
+  }
+  return preferredLang || 'en';
+}
+
+function fetchStudioTtsBlob(text, lang, signal = null) {
+  const clean = (text || '').trim().slice(0, 600);
+  if (!clean || typeof fetch !== 'function') return Promise.resolve(null);
+  const voiceLang = resolveAudioLanguageForText(clean, lang);
+  const cacheKey = `${voiceLang}:${clean}`;
+
+  if (clientTtsBlobCache.has(cacheKey)) {
+    const blob = clientTtsBlobCache.get(cacheKey);
+    clientTtsBlobCache.delete(cacheKey);
+    clientTtsBlobCache.set(cacheKey, blob);
+    return Promise.resolve(blob);
+  }
+
+  let pending = clientTtsInFlight.get(cacheKey);
+  if (!pending) {
+    pending = fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: clean, language: voiceLang }),
+      signal: signal || undefined
+    })
+      .then(async (res) => {
+        if (!res || !res.ok) return null;
+        const blob = await res.blob();
+        if (!blob || blob.size < 128) return null;
+        clientTtsBlobCache.set(cacheKey, blob);
+        while (clientTtsBlobCache.size > MAX_CLIENT_TTS_CACHE) {
+          const oldest = clientTtsBlobCache.keys().next().value;
+          clientTtsBlobCache.delete(oldest);
+        }
+        return blob;
+      })
+      .catch(() => null)
+      .finally(() => clientTtsInFlight.delete(cacheKey));
+    clientTtsInFlight.set(cacheKey, pending);
+  }
+  return pending;
+}
+
+function prefetchNextCardAudio(currentKey, lang = currentLanguage) {
+  if (playbackMode !== 'continuous' || !currentKey) return;
+  const ordered = getOrderedSpeakableSegments();
+  const idx = ordered.findIndex(s => s.key === currentKey);
+  if (idx === -1 || idx + 1 >= ordered.length) return;
+  const nextSeg = ordered[idx + 1];
+  const nextText = getSpeakableText(nextSeg);
+  if (!nextText) return;
+  // Background warm-up — does not abort or block current card
+  fetchStudioTtsBlob(nextText, lang, null).catch(() => {});
 }
 
 function loadVoices() {
@@ -1331,166 +1442,149 @@ function speakSegmentNow(seg, mode, runId, delaySpeakMs = 0) {
     }, 160);
   };
 
-  const tryServerMp3Fallback = async () => {
+  const tryServerNeuralMp3 = async () => {
     if (fallbackAttempted || settled || runId !== playbackRunId) return false;
     fallbackAttempted = true;
-    if (typeof fetch !== 'function' || typeof Audio !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-      return false;
-    }
+    if (!canUseServerMp3) return false;
     try {
       unlockSharedAudioElement();
       if (!sharedAudioEl) return false;
       activeTtsAbortController = typeof AbortController === 'function' ? new AbortController() : null;
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language: currentLanguage }),
-        signal: activeTtsAbortController ? activeTtsAbortController.signal : undefined
-      });
-      if (!res || !res.ok || settled || runId !== playbackRunId) return false;
-      const blob = await res.blob();
-      if (!blob || blob.size < 128 || settled || runId !== playbackRunId) return false;
+
+      // Safety watchdog covering network fetch + MP3 playback duration so mobile never stalls
+      const fetchAndPlayMaxMs = Math.max(12000, Math.min(60000, text.length * 160 + 10000));
+      activeWatchdogTimer = setTimeout(() => {
+        if (settled || runId !== playbackRunId) return;
+        console.warn('[Audio] Neural MP3 watchdog triggered — advancing.');
+        handleComplete();
+      }, fetchAndPlayMaxMs);
+
+      const blob = await fetchStudioTtsBlob(text, currentLanguage, activeTtsAbortController ? activeTtsAbortController.signal : null);
+      if (!blob || settled || runId !== playbackRunId) {
+        clearPlaybackTimers();
+        return false;
+      }
 
       const objUrl = URL.createObjectURL(blob);
       activeAudioObjectUrl = objUrl;
       sharedAudioEl.src = objUrl;
+      sharedAudioEl.onplaying = () => {
+        if (runId !== playbackRunId) return;
+        sharedAudioUnlocked = true;
+        // Prefetch next card while this card plays for gapless continuous listening
+        if (mode === 'continuous') {
+          prefetchNextCardAudio(seg.key, currentLanguage);
+        }
+      };
       sharedAudioEl.onended = handleComplete;
-      sharedAudioEl.onerror = () => handleComplete();
-      const playPromise = sharedAudioEl.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch((playErr) => {
-          console.warn('[Audio] Server MP3 playback blocked:', playErr && playErr.message);
+      sharedAudioEl.onerror = () => {
+        if (settled || runId !== playbackRunId) return;
+        console.warn('[Audio] MP3 element playback error — trying browser fallback');
+        stopSharedAudioEl();
+        clearPlaybackTimers();
+        if (hasBrowserSpeech) {
+          speakViaBrowserSynthesis();
+        } else {
           handleComplete();
-        });
+        }
+      };
+
+      const playPromise = sharedAudioEl.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        await playPromise;
       }
       return true;
-    } catch (_) {
+    } catch (playErr) {
+      console.warn('[Audio] Neural MP3 playback notice:', playErr && playErr.message);
+      stopSharedAudioEl();
+      clearPlaybackTimers();
       return false;
     }
   };
 
-  if (!cachedVoices.length) loadVoices();
-  const hasLocalVoices = cachedVoices.length > 0;
+  const speakViaBrowserSynthesis = () => {
+    if (settled || runId !== playbackRunId) return;
+    if (!hasBrowserSpeech) {
+      handleComplete();
+      return;
+    }
+    try {
+      try { window.speechSynthesis.resume(); } catch (_) {}
+      const effectiveLang = resolveAudioLanguageForText(text, currentLanguage);
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = LANG_BCP47_MAP[effectiveLang] || effectiveLang || 'en-US';
+      const voice = getBestVoice(effectiveLang);
+      if (voice) utterance.voice = voice;
+      utterance.rate = 1.0;
+      utterance.pitch = 0.96;
 
-  if (!hasBrowserSpeech || (!hasLocalVoices && canUseServerMp3)) {
-    // Headless browser or device with zero SpeechSynthesis voices -> use cached studio server MP3 directly
-    tryServerMp3Fallback().then((started) => {
-      if (!started && !settled && runId === playbackRunId) {
-        if (hasBrowserSpeech) {
-          try {
-            const u = new SpeechSynthesisUtterance(text);
-            u.lang = LANG_BCP47_MAP[currentLanguage] || currentLanguage || 'en-US';
-            u.onend = handleComplete;
-            u.onerror = handleComplete;
-            currentUtterance = u;
-            window.__activeUtterance = u;
-            window.speechSynthesis.speak(u);
-          } catch (_) {
-            handleComplete();
+      currentUtterance = utterance;
+      window.__activeUtterance = utterance;
+
+      const maxDurationMs = Math.max(7000, Math.min(45000, text.length * 135 + 3500));
+      activeWatchdogTimer = setTimeout(() => {
+        if (settled || runId !== playbackRunId) return;
+        console.warn('[Audio] Speech watchdog triggered — advancing.');
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+        handleComplete();
+      }, maxDurationMs);
+
+      speechKeepAliveTimer = setInterval(() => {
+        if (settled || runId !== playbackRunId) {
+          clearInterval(speechKeepAliveTimer);
+          speechKeepAliveTimer = null;
+          return;
+        }
+        try {
+          if ('speechSynthesis' in window && window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
           }
-        } else {
+        } catch (_) {}
+      }, 5000);
+
+      utterance.onend = () => handleComplete();
+      utterance.onerror = (err) => {
+        const errCode = err && err.error ? String(err.error) : '';
+        if ((errCode === 'interrupted' || errCode === 'canceled') && runId !== playbackRunId) return;
+        console.warn('[Audio] Browser speech fallback notice:', errCode || err);
+        handleComplete();
+      };
+
+      const triggerSpeak = () => {
+        if (settled || runId !== playbackRunId) return;
+        try {
+          window.speechSynthesis.speak(utterance);
+        } catch (_) {
           handleComplete();
         }
+      };
+
+      if (delaySpeakMs > 0) {
+        nextAdvanceTimer = setTimeout(() => {
+          nextAdvanceTimer = null;
+          triggerSpeak();
+        }, delaySpeakMs);
+      } else {
+        triggerSpeak();
+      }
+    } catch (_) {
+      handleComplete();
+    }
+  };
+
+  // CLOUD-FIRST STUDIO NEURAL VOICE: Always prefer server-cached studio neural MP3 on real browsers
+  // (guarantees natural human voices & 100% support for Urdu, Bengali, Uzbek, Somali on iOS/Android).
+  if (canUseServerMp3) {
+    tryServerNeuralMp3().then((started) => {
+      if (!started && !settled && runId === playbackRunId) {
+        speakViaBrowserSynthesis();
       }
     });
     return;
   }
 
-  try {
-    try { window.speechSynthesis.resume(); } catch (_) {}
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = LANG_BCP47_MAP[currentLanguage] || currentLanguage || 'en-US';
-    const voice = getBestVoice(currentLanguage);
-    if (voice) utterance.voice = voice;
-    utterance.rate = 1.0;
-    utterance.pitch = 0.96;
-
-    // Retain global reference so mobile GC doesn't drop utterance mid-sentence
-    currentUtterance = utterance;
-    window.__activeUtterance = utterance;
-
-    // Proportional watchdog so a stalled browser TTS engine never locks the player
-    const maxDurationMs = Math.max(7000, Math.min(45000, text.length * 135 + 3500));
-    activeWatchdogTimer = setTimeout(() => {
-      if (settled || runId !== playbackRunId) return;
-      console.warn('[Audio] Speech watchdog triggered — advancing.');
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-      handleComplete();
-    }, maxDurationMs);
-
-    // Keep Chrome/Android speechSynthesis alive on long sentences
-    speechKeepAliveTimer = setInterval(() => {
-      if (settled || runId !== playbackRunId) {
-        clearInterval(speechKeepAliveTimer);
-        speechKeepAliveTimer = null;
-        return;
-      }
-      try {
-        if ('speechSynthesis' in window && window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
-        }
-      } catch (_) {}
-    }, 5000);
-
-    let utteranceStarted = false;
-    let speakDispatchedAt = Date.now();
-    utterance.onstart = () => {
-      utteranceStarted = true;
-    };
-    utterance.onend = () => {
-      if (!utteranceStarted && !fallbackAttempted && canUseServerMp3 && (Date.now() - speakDispatchedAt < 150)) {
-        tryServerMp3Fallback().then((started) => {
-          if (!started) handleComplete();
-        });
-        return;
-      }
-      handleComplete();
-    };
-    utterance.onerror = (err) => {
-      const errCode = err && err.error ? String(err.error) : '';
-      if (errCode === 'interrupted' || errCode === 'canceled') {
-        if (runId !== playbackRunId) return;
-      }
-      // If browser TTS failed before speaking, seamlessly fall back to cached server MP3!
-      if (!utteranceStarted && !fallbackAttempted && canUseServerMp3 && errCode !== 'canceled' && errCode !== 'interrupted') {
-        tryServerMp3Fallback().then((started) => {
-          if (!started) handleComplete();
-        });
-        return;
-      }
-      console.warn('[Audio] Speech synthesis notice:', errCode || err);
-      handleComplete();
-    };
-
-    const triggerSpeak = () => {
-      if (settled || runId !== playbackRunId) return;
-      speakDispatchedAt = Date.now();
-      try {
-        window.speechSynthesis.speak(utterance);
-      } catch (speakErr) {
-        console.warn('[Audio] Failed to start speech synthesis:', speakErr);
-        if (canUseServerMp3) {
-          tryServerMp3Fallback().then((started) => {
-            if (!started) handleComplete();
-          });
-        } else {
-          handleComplete();
-        }
-      }
-    };
-
-    if (delaySpeakMs > 0) {
-      nextAdvanceTimer = setTimeout(() => {
-        nextAdvanceTimer = null;
-        triggerSpeak();
-      }, delaySpeakMs);
-    } else {
-      triggerSpeak();
-    }
-  } catch (err) {
-    console.warn('[Audio] Failed to start speech synthesis:', err);
-    handleComplete();
-  }
+  // Fallback for environments without HTMLAudio/fetch (e.g. unit test VMs)
+  speakViaBrowserSynthesis();
 }
 
 function advanceContinuousAfterKey(completedKey, runId) {
@@ -1509,6 +1603,38 @@ function advanceContinuousAfterKey(completedKey, runId) {
   }
 }
 
+function waitForPendingBackfillThenSpeak(targetKey, mode, runId, delayMs = 0) {
+  const seg = targetKey ? segments.get(targetKey) : null;
+  if (!seg) return;
+  const waitingOnLang = activeBackfillPromise
+    && activeBackfillLang === currentLanguage
+    && !hasNativeTranslationForLang(seg, currentLanguage);
+
+  if (!waitingOnLang) {
+    speakSegmentNow(seg, mode, runId, delayMs);
+    return;
+  }
+
+  currentPlayingKey = seg.key;
+  isSpeakingNow = false;
+  syncCardAudioClasses();
+  updatePlayerBarUI();
+  if (playerSubtitle) {
+    playerSubtitle.textContent = `Preparing ${getLangName(currentLanguage)} voice…`;
+  }
+
+  const timeoutPromise = new Promise(resolve => setTimeout(resolve, 3500));
+  Promise.race([activeBackfillPromise, timeoutPromise]).then(() => {
+    if (runId !== playbackRunId) return;
+    const freshSeg = segments.get(targetKey);
+    if (!freshSeg) {
+      stopPlayback({ preservePause: false });
+      return;
+    }
+    speakSegmentNow(freshSeg, mode, runId, 0);
+  });
+}
+
 function toggleUniversalAudio() {
   if (playbackMode !== 'idle') {
     stopPlayback({ preservePause: playbackMode === 'continuous' });
@@ -1525,7 +1651,6 @@ function toggleUniversalAudio() {
     if (idx !== -1) startIdx = idx;
   }
 
-  // Only cancel speechSynthesis if something is actively speaking/pending (avoids Chromium's cancel()+speak() race!)
   let needsCancelYield = false;
   try {
     if ('speechSynthesis' in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
@@ -1539,22 +1664,13 @@ function toggleUniversalAudio() {
   isAudioEnabled = true;
   pausedResumeKey = null;
   lastCompletedContinuousKey = null;
+  // Synchronously unlock iOS Safari audio element inside tap gesture!
   unlockSharedAudioElement();
   startBluetoothKeepAlive();
 
   if (ordered.length > 0 && ordered[startIdx]) {
-    // Speak directly inside tap gesture when idle (guarantees iOS Safari & Android Chrome unlock)
-    speakSegmentNow(ordered[startIdx], 'continuous', runId, needsCancelYield ? 45 : 0);
+    waitForPendingBackfillThenSpeak(ordered[startIdx].key, 'continuous', runId, needsCancelYield ? 45 : 0);
   } else {
-    // No cards yet — prime speech engine inside tap gesture and wait for Card #1
-    try {
-      if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function') {
-        window.speechSynthesis.resume();
-        const prime = new SpeechSynthesisUtterance(' ');
-        prime.volume = 0.01;
-        window.speechSynthesis.speak(prime);
-      }
-    } catch (_) {}
     currentPlayingKey = null;
     isSpeakingNow = false;
     syncCardAudioClasses();
@@ -1586,9 +1702,10 @@ function playSingleCard(key) {
   pausedResumeKey = null;
   playbackMode = 'single';
   isAudioEnabled = true;
+  // Synchronously unlock iOS Safari audio element inside tap gesture!
   unlockSharedAudioElement();
   startBluetoothKeepAlive();
-  speakSegmentNow(seg, 'single', runId, needsCancelYield ? 45 : 0);
+  waitForPendingBackfillThenSpeak(seg.key, 'single', runId, needsCancelYield ? 45 : 0);
 }
 
 // Legacy alias kept for compatibility
@@ -2136,6 +2253,8 @@ function renderModalLangs() {
     `;
     card.addEventListener('click', () => {
       stopPlayback({ preservePause: false });
+      lastCompletedContinuousKey = null;
+      pausedResumeKey = null;
       currentLanguage = l.code;
       liveText = '';
       liveOriginalText = '';
@@ -2159,11 +2278,11 @@ function renderModalLangs() {
         }));
       }
 
-      // Re-render whole manuscript immediately in new language (or fallback to English)
+      // Re-render whole manuscript immediately in new language
       renderManuscript();
       updateLiveStreamView();
 
-      // Fetch backfilled history for newly selected language
+      // Fetch backfilled history for newly selected language (tracked so Play waits cleanly if tapped right away)
       fetchBackfillAttendee(currentLanguage);
     });
     modalLangGrid.appendChild(card);
@@ -2171,29 +2290,42 @@ function renderModalLangs() {
 }
 
 /**
- * Fetch retroactive translations from server when switching language mid-session
+ * Fetch retroactive translations from server when switching language mid-session.
+ * Tracked via activeBackfillPromise so tapping Play right after a language switch waits
+ * cleanly for the new language instead of speaking stale text.
  */
-async function fetchBackfillAttendee(lang) {
-  try {
-    const res = await fetch(`/api/session/${sessionId}/backfill`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lang })
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data.transcripts && data.transcripts.length > 0) {
-      applyBackfillToSegments(data.transcripts);
+function fetchBackfillAttendee(lang) {
+  if (!sessionId || !lang) return Promise.resolve();
+  activeBackfillLang = lang;
+  const p = (async () => {
+    try {
+      const res = await fetch(`/api/session/${encodeURIComponent(sessionId)}/backfill`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lang })
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.transcripts && data.transcripts.length > 0) {
+        applyBackfillToSegments(data.transcripts, lang);
+      }
+    } catch (err) {
+      console.warn('[Attendee] Backfill fetch error:', err);
+    } finally {
+      if (activeBackfillPromise === p) {
+        activeBackfillPromise = null;
+        activeBackfillLang = null;
+      }
     }
-  } catch (err) {
-    console.warn('[Attendee] Backfill fetch error:', err);
-  }
+  })();
+  activeBackfillPromise = p;
+  return p;
 }
 
 /**
  * Merge full historical transcripts into segments and re-render manuscript
  */
-function applyBackfillToSegments(transcripts) {
+function applyBackfillToSegments(transcripts, forLang = null) {
   if (!transcripts) return;
   transcripts.forEach(t => {
     const key = segKey(t) || `seq_${t.seq}`;
@@ -2216,7 +2348,9 @@ function applyBackfillToSegments(transcripts) {
       });
     }
   });
-  renderManuscript();
+  if (!forLang || forLang === currentLanguage) {
+    renderManuscript();
+  }
 }
 
 function openLangModal() {

@@ -1549,10 +1549,10 @@ app.post('/api/session/:id/ping', (req, res) => {
   res.json({ success: true, stats });
 });
 
-// On-Demand Cached MP3 Speech Fallback for Mobile Attendees (LRU cached + in-flight deduplicated)
+// On-Demand Cached Studio Neural MP3 Endpoint (Edge Neural -> Cartesia Sonic-3 -> Google TTS; LRU cached + in-flight deduplicated)
 const ttsAudioCache = new Map();
 const ttsInFlight = new Map();
-const MAX_TTS_CACHE_ITEMS = 150;
+const MAX_TTS_CACHE_ITEMS = 350;
 
 app.post('/api/tts', async (req, res) => {
   const rawText = (req.body && typeof req.body.text === 'string') ? req.body.text.trim() : '';
@@ -1566,34 +1566,38 @@ app.post('/api/tts', async (req, res) => {
   const cacheKey = `${lang}:${cleanText}`;
 
   if (ttsAudioCache.has(cacheKey)) {
-    const cachedBuf = ttsAudioCache.get(cacheKey);
+    const cached = ttsAudioCache.get(cacheKey);
     // Refresh LRU order
     ttsAudioCache.delete(cacheKey);
-    ttsAudioCache.set(cacheKey, cachedBuf);
+    ttsAudioCache.set(cacheKey, cached);
     res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('X-TTS-Provider', cached.provider || 'cached');
+    res.setHeader('X-TTS-Cache', 'HIT');
     res.setHeader('Cache-Control', 'public, max-age=3600');
-    return res.send(cachedBuf);
+    return res.send(cached.buffer);
   }
 
   try {
     let pending = ttsInFlight.get(cacheKey);
     if (!pending) {
-      pending = ttsService.generateMp3Buffer(cleanText, lang)
+      pending = ttsService.generateMp3WithMeta(cleanText, lang)
         .finally(() => ttsInFlight.delete(cacheKey));
       ttsInFlight.set(cacheKey, pending);
     }
-    const mp3Buf = await pending;
-    if (!mp3Buf || mp3Buf.length < 128) {
+    const result = await pending;
+    if (!result || !result.buffer || result.buffer.length < 128) {
       return res.status(503).json({ error: 'Cloud TTS unavailable' });
     }
-    ttsAudioCache.set(cacheKey, mp3Buf);
+    ttsAudioCache.set(cacheKey, result);
     while (ttsAudioCache.size > MAX_TTS_CACHE_ITEMS) {
       const oldestKey = ttsAudioCache.keys().next().value;
       ttsAudioCache.delete(oldestKey);
     }
     res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('X-TTS-Provider', result.provider || 'neural');
+    res.setHeader('X-TTS-Cache', 'MISS');
     res.setHeader('Cache-Control', 'public, max-age=3600');
-    return res.send(mp3Buf);
+    return res.send(result.buffer);
   } catch (err) {
     return res.status(500).json({ error: 'TTS synthesis failed' });
   }

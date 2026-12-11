@@ -227,7 +227,9 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
   assert.strictEqual(feedRes.status, 200);
   assert.ok(Array.isArray(feedRes.json.recentReferences) && feedRes.json.recentReferences.length >= 2, 'HTTP /feed must expose recentReferences');
 
-  // Verify /api/scripture/explain (authentic book sources)
+  const FORBIDDEN_WEBSITE_RE = /(quran\.com|hadeethenc|qaf\.ai|sunnah\.com|turath\.io|https?:\/\/)/i;
+
+  // Verify /api/scripture/explain (authentic book sources with ZERO website names!)
   const expQ = await httpRequest(port, 'POST', '/api/scripture/explain', {
     kind: 'quran',
     surah: 2,
@@ -236,7 +238,9 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
   });
   assert.strictEqual(expQ.status, 200);
   assert.strictEqual(expQ.json.success, true);
-  assert.strictEqual(expQ.json.sourceType, 'authentic_book', 'Quran commentary must load from authentic Quran.com/Ibn Kathir source');
+  assert.strictEqual(expQ.json.sourceType, 'authentic_book', 'Quran commentary must load from authentic Tafsir source');
+  assert.ok(!FORBIDDEN_WEBSITE_RE.test(expQ.json.sourceBook), `Quran sourceBook must NOT contain website names, got: ${expQ.json.sourceBook}`);
+  assert.strictEqual(expQ.json.sourceUrl, undefined, 'No external sourceUrl should be exposed');
   assert.ok(expQ.json.explanation && expQ.json.explanation.length > 40);
 
   const expH = await httpRequest(port, 'POST', '/api/scripture/explain', {
@@ -249,7 +253,8 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
   });
   assert.strictEqual(expH.status, 200);
   assert.strictEqual(expH.json.success, true);
-  assert.strictEqual(expH.json.sourceType, 'authentic_book', 'Hadith commentary must load from authentic HadeethEnc Urdu source');
+  assert.strictEqual(expH.json.sourceType, 'authentic_book', 'Hadith commentary must load from authentic Urdu Sharh');
+  assert.ok(!FORBIDDEN_WEBSITE_RE.test(expH.json.sourceBook), `Hadith sourceBook must NOT contain website names, got: ${expH.json.sourceBook}`);
   assert.ok(expH.json.explanation && expH.json.explanation.length > 40);
 
   // Verify /api/scripture/ai-explain (returns real MixRoute AI simple explanation when MIXROUTE_API_KEY is active)
@@ -267,7 +272,7 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
     assert.strictEqual(aiExp.json.sourceType, 'ai_simple', 'MixRoute must return real ai_simple explanation');
   }
 
-  // Verify Qaf.ai classical library adapter directly when QAF_API_KEY is configured
+  // Verify Qaf.ai classical library adapter directly when QAF_API_KEY is configured (with ZERO website branding!)
   const { scriptureCommentary } = require('../server/index');
   if (process.env.QAF_API_KEY) {
     const qafHit = await scriptureCommentary._fetchQafCommentary({
@@ -277,10 +282,47 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
       language: 'en'
     });
     assert.ok(qafHit && qafHit.sourceType === 'authentic_book', 'Qaf.ai must return authentic_book commentary');
-    assert.ok(qafHit.sourceBook && qafHit.sourceBook.includes('Qaf.ai'), 'Qaf.ai citation must include Qaf.ai');
-    assert.ok(qafHit.sourceUrl && qafHit.sourceUrl.startsWith('https://qaf.ai/'), 'Qaf.ai must include direct passage URL');
+    assert.ok(qafHit.sourceBook && qafHit.sourceBook.length > 6, 'Qaf.ai must return clean classical book citation');
+    assert.ok(!FORBIDDEN_WEBSITE_RE.test(qafHit.sourceBook), `Qaf.ai sourceBook must NOT contain website names, got: ${qafHit.sourceBook}`);
+    assert.strictEqual(qafHit.sourceUrl, undefined, 'Qaf.ai must NOT expose external website URLs');
     assert.ok(qafHit.explanation && qafHit.explanation.length > 60, 'Qaf.ai must return translated explanation');
   }
+
+  // Verify /api/tts Studio Neural MP3 works across ALL 11 languages (including Urdu, Uzbek, Somali, Bengali!)
+  console.log('\n=== 3B. Testing /api/tts Studio Neural MP3 Across All 11 Languages ===');
+  const ttsSamples = {
+    en: 'Actions are judged by intentions.',
+    ar: 'إنما الأعمال بالنيات وإنما لكل امرئ ما نوى.',
+    ur: 'تمام اعمال کا دارومدار نیتوں پر ہے۔',
+    bn: 'সমস্ত কাজের ফলাফল নিয়তের উপর নির্ভর করে।',
+    tr: 'Ameller niyetlere göredir.',
+    uz: 'Barcha amallar niyatga bogliqdir.',
+    fr: 'Les actes ne valent que par les intentions.',
+    zh: '一切行为皆以举意为准。',
+    'zh-TW': '一切行為皆以舉意為準。',
+    id: 'Sesungguhnya amal itu tergantung niatnya.',
+    so: 'Camallada oo dhan waxay ku xiran yihiin niyada.'
+  };
+  for (const [langCode, sampleText] of Object.entries(ttsSamples)) {
+    const ttsRes = await fetch(`http://127.0.0.1:${port}/api/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: sampleText, language: langCode })
+    });
+    assert.strictEqual(ttsRes.status, 200, `/api/tts must return 200 for ${langCode}`);
+    assert.strictEqual(ttsRes.headers.get('content-type'), 'audio/mpeg', `/api/tts must return audio/mpeg for ${langCode}`);
+    const bytes = (await ttsRes.arrayBuffer()).byteLength;
+    assert.ok(bytes >= 2000, `/api/tts returned suspiciously small MP3 (${bytes} bytes) for ${langCode}`);
+    console.log(`  ✓ TTS [${langCode}] -> ${ttsRes.headers.get('x-tts-provider')} (${bytes} bytes)`);
+  }
+  // Confirm second Urdu request hits server cache immediately
+  const urCached = await fetch(`http://127.0.0.1:${port}/api/tts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: ttsSamples.ur, language: 'ur' })
+  });
+  assert.strictEqual(urCached.status, 200);
+  assert.strictEqual(urCached.headers.get('x-tts-cache'), 'HIT', 'Repeated Urdu request must hit server LRU MP3 cache');
 
   // Verify /api/status reports both Qaf.ai and MixRoute status flags cleanly
   const statusRes = await httpRequest(port, 'GET', '/api/status');
@@ -292,7 +334,7 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
     assert.strictEqual(statusRes.json.providers.mixrouteAiConfigured, true);
     assert.strictEqual(statusRes.json.providers.mixrouteModel, 'gemini-3.5-flash-lite');
   }
-  console.log('✓ Live WS REFERENCE_DETECTED, HTTP /feed, Quran.com, HadeethEnc, Qaf.ai & MixRoute AI passed');
+  console.log('✓ Live WS REFERENCE_DETECTED, HTTP /feed, clean zero-website-name badges, Qaf.ai, MixRoute AI & all-11-language MP3 TTS passed');
 
   // Cleanup test session & sockets
   tvWs.close();
