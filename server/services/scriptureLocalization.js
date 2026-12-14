@@ -207,6 +207,71 @@ const HADITH_BOOK_NAMES = {
     'zh-TW': '伊本·馬哲聖訓集',
     id: 'Sunan Ibnu Majah',
     so: 'Sunan Ibnu Maajah'
+  },
+  ahmad: {
+    en: 'Musnad Ahmad',
+    ar: 'مسند أحمد',
+    ur: 'مسند احمد',
+    bn: 'মুসনাদ আহমাদ',
+    tr: 'Müsned-i Ahmed',
+    uz: 'Musnadi Ahmad',
+    fr: 'Mousnad Ahmad',
+    zh: '艾哈迈德圣训集',
+    'zh-TW': '艾哈邁德聖訓集',
+    id: 'Musnad Ahmad',
+    so: 'Musnad Axmed'
+  },
+  malik: {
+    en: 'Muwatta Malik',
+    ar: 'موطأ مالك',
+    ur: 'موطا امام مالک',
+    bn: 'মুয়াত্তা মালিক',
+    tr: 'Muvatta',
+    uz: 'Muvatto Molik',
+    fr: 'Mouwatta Malik',
+    zh: '马立克圣训集',
+    'zh-TW': '馬立克聖訓集',
+    id: 'Muwatha Malik',
+    so: 'Muwada Maalik'
+  },
+  darimi: {
+    en: 'Sunan ad-Darimi',
+    ar: 'سنن الدارمي',
+    ur: 'سنن دارمی',
+    bn: 'সুনান আদ-দারিমী',
+    tr: 'Sünen-i Dârimî',
+    uz: 'Sunani Dorimiy',
+    fr: 'Sounan ad-Darimi',
+    zh: '达里米圣训集',
+    'zh-TW': '達里米聖訓集',
+    id: 'Sunan Ad-Darimi',
+    so: 'Sunan Ad-Daarimi'
+  },
+  ibnhibban: {
+    en: 'Sahih Ibn Hibban',
+    ar: 'صحيح ابن حبان',
+    ur: 'صحیح ابن حبان',
+    bn: 'সহীহ ইবনে হিব্বান',
+    tr: 'Sahih-i İbn Hibbân',
+    uz: 'Sahihi Ibn Hibbon',
+    fr: 'Sahih Ibn Hibban',
+    zh: '伊本·希班圣训集',
+    'zh-TW': '伊本·希班聖訓集',
+    id: 'Shahih Ibnu Hibban',
+    so: 'Saxiix Ibnu Xibbaan'
+  },
+  hakim: {
+    en: 'Al-Mustadrak (Al-Hakim)',
+    ar: 'المستدرك للحاكم',
+    ur: 'المستدرک للحاکم',
+    bn: 'আল-মুস্তাদরাক (হাকিম)',
+    tr: 'el-Müstedrek (Hâkim)',
+    uz: 'Al-Mustadrak (Hokim)',
+    fr: 'Al-Moustadrak (Al-Hakim)',
+    zh: '哈基姆圣训补遗',
+    'zh-TW': '哈基姆聖訓補遺',
+    id: 'Al-Mustadrak (Al-Hakim)',
+    so: 'Al-Mustadrak (Al-Xaakim)'
   }
 };
 
@@ -239,44 +304,50 @@ const GRADE_LABELS = {
   }
 };
 
-function formatQuranReference(surahNumber, ayahNumber, lang = 'en') {
+function formatQuranReference(surahNumber, ayahStart, lang = 'en', ayahEnd = null) {
   const s = Number(surahNumber);
-  const a = Number(ayahNumber);
+  const start = Number(ayahStart);
+  const end = (ayahEnd !== null && ayahEnd !== undefined && Number(ayahEnd) > start) ? Number(ayahEnd) : null;
+  const verseRange = end ? `${start}–${end}` : `${start}`;
+  const isRange = Boolean(end);
+
   const row = SURAH_TABLE[s];
   if (!row) {
-    return `Quran ${s}:${a}`;
+    return `Quran, Ayah ${verseRange}`;
   }
   const [arName, enName, trName, zhName, zhTwName] = row;
   switch (lang) {
     case 'ar':
-      return `سورة ${arName} ${s}:${a}`;
+      return `سورة ${arName}، آية ${verseRange}`;
     case 'ur':
-      return `سورۃ ${arName} ${s}:${a}`;
+      return `سورۃ ${arName}، آیت ${verseRange}`;
     case 'bn':
-      return `সূরা ${enName} ${s}:${a}`;
+      return `সূরা ${enName}, আয়াত ${verseRange}`;
     case 'tr':
-      return `${trName} Suresi ${s}:${a}`;
+      return `${trName} Suresi, Ayet ${verseRange}`;
     case 'uz':
-      return `${trName} surasi ${s}:${a}`;
+      return `${trName} surasi, ${verseRange}-oyat`;
     case 'fr':
-      return `Sourate ${enName} ${s}:${a}`;
+      return `Sourate ${enName}, ${isRange ? 'versets' : 'verset'} ${verseRange}`;
     case 'zh':
-      return `古兰经 ${zhName} ${s}:${a}`;
+      return `古兰经 ${zhName} 第${verseRange}节`;
     case 'zh-TW':
-      return `古蘭經 ${zhTwName} ${s}:${a}`;
+      return `古蘭經 ${zhTwName} 第${verseRange}節`;
     case 'id':
-      return `Surah ${enName} ${s}:${a}`;
+      return `Surah ${enName}, Ayat ${verseRange}`;
     case 'so':
-      return `Suuradda ${enName} ${s}:${a}`;
+      return `Suuradda ${enName}, ${isRange ? 'Aayadaha' : 'Aayadda'} ${verseRange}`;
     case 'en':
     default:
-      return `Surah ${enName} ${s}:${a}`;
+      return `Surah ${enName}, Ayah ${verseRange}`;
   }
 }
 
-function formatHadithReference(bookKey, number, grade, lang = 'en') {
-  const bookMap = HADITH_BOOK_NAMES[bookKey] || HADITH_BOOK_NAMES.bukhari;
-  const bookLabel = bookMap[lang] || bookMap.en || bookKey;
+function formatHadithReference(bookKey, number, grade, lang = 'en', bookTitle = null) {
+  const bookMap = HADITH_BOOK_NAMES[bookKey];
+  const bookLabel = bookMap
+    ? (bookMap[lang] || bookMap.en)
+    : (bookTitle || bookKey || 'Hadith');
   const numPart = number !== undefined && number !== null && String(number).trim() !== ''
     ? ` #${number}`
     : '';
@@ -292,9 +363,9 @@ function buildLocalizedReferenceLabels(ref) {
   if (!ref) return labels;
   for (const lang of SUPPORTED_LANGS) {
     if (ref.kind === 'quran') {
-      labels[lang] = formatQuranReference(ref.surah, ref.ayah, lang);
+      labels[lang] = formatQuranReference(ref.surah, ref.ayah, lang, ref.ayahEnd || null);
     } else if (ref.kind === 'hadith') {
-      labels[lang] = formatHadithReference(ref.book, ref.number, ref.grade, lang);
+      labels[lang] = formatHadithReference(ref.book, ref.number, ref.grade, lang, ref.bookTitle || null);
     }
   }
   return labels;

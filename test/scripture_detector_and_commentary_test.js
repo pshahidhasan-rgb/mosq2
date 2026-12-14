@@ -78,26 +78,77 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
 }
 
 (async () => {
-  console.log('\n=== 1. Testing 11-Language Scripture Localization ===');
+  console.log('\n=== 1. Testing 11-Language Scripture Localization (Surah Name + Ayah/Range) ===');
   assert.strictEqual(SUPPORTED_LANGS.length, 11, 'Expected 11 supported Mishkah languages');
   const qLabels = buildLocalizedReferenceLabels({ kind: 'quran', surah: 2, ayah: 286 });
+  const qRangeLabels = buildLocalizedReferenceLabels({ kind: 'quran', surah: 1, ayah: 2, ayahEnd: 4 });
   const hLabels = buildLocalizedReferenceLabels({ kind: 'hadith', book: 'bukhari', number: 1, grade: 'sahih' });
   for (const lang of SUPPORTED_LANGS) {
-    assert.ok(qLabels[lang] && qLabels[lang].includes('2:286'), `Missing Quran localized label for ${lang}`);
+    assert.ok(qLabels[lang] && qLabels[lang].includes('286') && !qLabels[lang].includes('2:286'), `Quran label for ${lang} must show Surah name + Ayah without surah-number colon, got: ${qLabels[lang]}`);
+    assert.ok(qRangeLabels[lang] && qRangeLabels[lang].includes('2–4'), `Quran range label for ${lang} must show 2–4, got: ${qRangeLabels[lang]}`);
     assert.ok(hLabels[lang] && hLabels[lang].includes('#1'), `Missing Hadith localized label for ${lang}`);
   }
-  assert.strictEqual(formatQuranReference(2, 286, 'tr'), 'Bakara Suresi 2:286');
-  assert.strictEqual(formatQuranReference(2, 286, 'ur'), 'سورۃ البقرة 2:286');
+  assert.strictEqual(formatQuranReference(2, 286, 'en'), 'Surah Al-Baqarah, Ayah 286');
+  assert.strictEqual(formatQuranReference(1, 2, 'en', 4), 'Surah Al-Fatihah, Ayah 2–4');
+  assert.strictEqual(formatQuranReference(2, 286, 'tr'), 'Bakara Suresi, Ayet 286');
+  assert.strictEqual(formatQuranReference(2, 286, 'ur'), 'سورۃ البقرة، آیت 286');
   assert.strictEqual(formatHadithReference('bukhari', 1, 'sahih', 'en'), 'Sahih al-Bukhari #1 • Sahih');
   assert.strictEqual(formatHadithReference('bukhari', 1, 'sahih', 'ur'), 'صحیح بخاری #1 • صحیح');
   assert.strictEqual(formatHadithReference('tirmidhi', 1987, 'hasan', 'tr'), 'Sünen-i Tirmizî #1987 • Hasen');
-  console.log('✓ All 11 languages verified for Quran & all 6 Hadith books');
+  console.log('✓ All 11 languages verified for Surah Name + Ayah/Range & Hadith books');
 
-  console.log('\n=== 2. Testing Local 6,236-Ayah & 6-Book Hadith Detection ===');
-  const detector = new ScriptureDetector({ enableLlmVerifier: false });
+  console.log('\n=== 2. Testing Strict 4-Lineup Detector (Quran -> Sahihayn -> 4 Sunan -> External) ===');
+  const detector = new ScriptureDetector({ enableLlmVerifier: false, enableExternalLookup: false });
   const stats = await detector.ensureLoaded();
   assert.ok(stats.quranCount >= 6236, `Expected 6236 Quran verses, got ${stats.quranCount}`);
+  assert.ok(stats.sahihaynCount >= 14000, `Expected >= 14,000 Sahihayn Hadiths, got ${stats.sahihaynCount}`);
   assert.ok(stats.hadithCount >= 30000, `Expected >= 30,000 Sahih/Hasan Hadiths, got ${stats.hadithCount}`);
+
+  // PHOTO 1 Regression: Continuous Surah Al-Fatihah recitation MUST hit Line 1 Quran ranges (NEVER Abu Dawud #4001 or Ibn Majah #3784!)
+  const f24Ar = await detector.detect({
+    arabicText: 'الحمد لله رب العالمين الرحمن الرحيم مالك يوم الدين',
+    englishText: 'All praise is due to Allah, Lord of all worlds, the Most Merciful, the Most Compassionate, Master of the Day of Judgment.'
+  });
+  assert.strictEqual(f24Ar && f24Ar.refId, 'quran:1:2-4', `Al-Fatihah 2-4 AR+EN must match quran:1:2-4, got ${f24Ar && f24Ar.refId}`);
+  assert.strictEqual(f24Ar.labels.en, 'Surah Al-Fatihah, Ayah 2–4');
+
+  const f24En = await detector.detect({
+    arabicText: '',
+    englishText: 'All praise is due to Allah, Lord of all worlds, the Most Merciful, the Most Compassionate, Master of the Day of Judgment.'
+  });
+  assert.strictEqual(f24En && f24En.refId, 'quran:1:2-4', `Al-Fatihah 2-4 EN-only must match quran:1:2-4, got ${f24En && f24En.refId}`);
+
+  const f5 = await detector.detect({
+    arabicText: 'إياك نعبد وإياك نستعين',
+    englishText: 'You alone we worship, and You alone we seek help.'
+  });
+  assert.strictEqual(f5 && f5.refId, 'quran:1:5');
+
+  const f67 = await detector.detect({
+    arabicText: 'اهدنا الصراط المستقيم صراط الذين أنعمت عليهم غير المغضوب عليهم ولا الضالين',
+    englishText: 'Guide us to the straight path, the path of those You have blessed, not those who have been made to grieve, nor those who are lost.'
+  });
+  assert.strictEqual(f67 && f67.refId, 'quran:1:6-7', `Al-Fatihah 6-7 must match quran:1:6-7 (NEVER Ibn Majah #3784), got ${f67 && f67.refId}`);
+  assert.strictEqual(f67.labels.en, 'Surah Al-Fatihah, Ayah 6–7');
+
+  // Multi-Ayah Surah spans (Al-Ikhlas 1-4, Ash-Sharh 5-6)
+  const ikhlas = await detector.detect({ arabicText: 'قل هو الله أحد الله الصمد لم يلد ولم يولد ولم يكن له كفوا أحد' });
+  assert.strictEqual(ikhlas && ikhlas.refId, 'quran:112:1-4');
+  const sharh = await detector.detect({ arabicText: 'فإن مع العسر يسرا إن مع العسر يسرا' });
+  assert.strictEqual(sharh && sharh.refId, 'quran:94:5-6');
+
+  // PHOTO 2 Regression: "None of you truly believes until he loves for his brother..." MUST hit Line 2 Sahihayn (Bukhari/Muslim — NEVER Ibn Majah #66!)
+  const p2Garbled = await detector.detect({
+    arabicText: '',
+    englishText: 'none of you truly believe that he loves for his brother or he loves for himself.'
+  });
+  assert.ok(p2Garbled && p2Garbled.kind === 'hadith' && (p2Garbled.book === 'bukhari' || p2Garbled.book === 'muslim'), `Photo 2 must match Line 2 Sahihayn, got ${p2Garbled && p2Garbled.refId}`);
+
+  const p2Clean = await detector.detect({
+    arabicText: '',
+    englishText: 'None of you truly believes until he loves for his brother what he loves for himself.'
+  });
+  assert.strictEqual(p2Clean && p2Clean.refId, 'hadith:bukhari:13', `Must prioritize Sahih al-Bukhari #13, got ${p2Clean && p2Clean.refId}`);
 
   // Quran Arabic + English + Ayat al-Kursi disambiguation + 2-sentence sliding window
   const q1 = await detector.detect({
@@ -209,8 +260,8 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
   assert.strictEqual(inj1.status, 200);
 
   const [tvRef1, mobRef1] = await Promise.all([tvQuranRefPromise, mobQuranRefPromise]);
-  assert.strictEqual(tvRef1.reference.labels.en, 'Surah Al-Baqarah 2:286');
-  assert.strictEqual(mobRef1.reference.labels.ur, 'سورۃ البقرة 2:286');
+  assert.strictEqual(tvRef1.reference.labels.en, 'Surah Al-Baqarah, Ayah 286');
+  assert.strictEqual(mobRef1.reference.labels.ur, 'سورۃ البقرة، آیت 286');
 
   // Inject Bukhari #1 Hadith
   const tvHadithRefPromise = waitForWsMessage(tvWs, m => m.type === 'REFERENCE_DETECTED' && m.reference && m.reference.refId === 'hadith:bukhari:1', 10000);
@@ -344,7 +395,8 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
 
   console.log('\n=== 4. Testing Smart TV & Mobile Markup Invariants ===');
   const displayHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'display.html'), 'utf8');
-  assert.ok(displayHtml.includes('.tv-ref-pill'), 'display.html must style .tv-ref-pill');
+  assert.ok(displayHtml.includes('.tv-ref-inline'), 'display.html must style inline .tv-ref-inline matching TV typography');
+  assert.ok(!displayHtml.includes('.tv-ref-pill'), 'display.html must NOT use separate boxed .tv-ref-pill below text');
   assert.ok(!displayHtml.includes('clamp('), 'display.html must NOT use CSS clamp()');
   assert.ok(!displayHtml.includes('-webkit-box'), 'display.html must NOT use -webkit-box');
   assert.ok(!displayHtml.includes('card-explain-drawer'), 'TV display must NOT include interactive explanation drawers');

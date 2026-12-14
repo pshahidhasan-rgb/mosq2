@@ -538,10 +538,11 @@ class ScriptureCommentaryService {
     return null;
   }
 
-  async getAuthenticCommentary({ kind, surah, ayah, book, number, grade, canonicalArabic, canonicalEnglish, cardText, language = 'en' } = {}) {
+  async getAuthenticCommentary({ kind, surah, ayah, ayahEnd = null, book, bookTitle = null, number, grade, canonicalArabic, canonicalEnglish, cardText, language = 'en' } = {}) {
     const lang = LANG_FULL_NAMES[language] ? language : 'en';
+    const endPart = (ayahEnd && Number(ayahEnd) > Number(ayah)) ? `-${Number(ayahEnd)}` : '';
     const refId = kind === 'quran'
-      ? `quran:${surah}:${ayah}`
+      ? `quran:${surah}:${ayah}${endPart}`
       : `hadith:${book || 'unknown'}:${number || ''}`;
     const cacheKey = `${refId}:${lang}`;
 
@@ -562,8 +563,8 @@ class ScriptureCommentaryService {
     }
 
     const referenceLabel = kind === 'quran'
-      ? formatQuranReference(surah, ayah, lang)
-      : formatHadithReference(book, number, grade, lang);
+      ? formatQuranReference(surah, ayah, lang, ayahEnd)
+      : formatHadithReference(book, number, grade, lang, bookTitle);
 
     let result = null;
 
@@ -622,7 +623,7 @@ class ScriptureCommentaryService {
     return payload;
   }
 
-  async getSimpleAiExplanation({ text = '', selectedText = '', contextArabic = '', referenceLabel = '', existingCommentary = '', language = 'en' } = {}) {
+  async getSimpleAiExplanation({ text = '', selectedText = '', contextArabic = '', referenceLabel = '', referenceKind = '', existingCommentary = '', language = 'en' } = {}) {
     const lang = LANG_FULL_NAMES[language] ? language : 'en';
     const focus = (selectedText || text || contextArabic || '').trim().slice(0, 600);
     if (!focus) {
@@ -633,13 +634,18 @@ class ScriptureCommentaryService {
       };
     }
 
-    const cacheKey = `${lang}:${referenceLabel}:${focus.toLowerCase()}`;
+    const cacheKey = `${lang}:${referenceKind}:${referenceLabel}:${focus.toLowerCase()}`;
     if (this.simpleAiCache.has(cacheKey)) {
       return this.simpleAiCache.get(cacheKey);
     }
 
     const targetLangName = LANG_FULL_NAMES[lang] || 'English';
-    const systemPrompt = `You are a warm, clear Islamic educator helping mosque worshippers understand a live Friday Khutbah. Explain the passage in very simple, everyday ${targetLangName} so anyone can understand it immediately (3–4 short, clear sentences, no heavy jargon). Never issue formal legal rulings (fatwas) and never invent unverified citations. Respond ONLY in ${targetLangName}.`;
+    const kindHint = referenceKind === 'hadith'
+      ? 'This passage is a Prophetic Hadith (NOT a Quran verse — refer to it as a Hadith or saying of the Prophet ﷺ, never call it a "verse").'
+      : (referenceKind === 'quran'
+        ? 'This passage is a verse (or verses) of the Holy Quran.'
+        : 'This passage is from a Friday Khutbah.');
+    const systemPrompt = `You are a warm, clear Islamic educator helping mosque worshippers understand a live Friday Khutbah. ${kindHint} Explain the passage in very simple, everyday ${targetLangName} so anyone can understand it immediately (3–4 short, clear sentences, no heavy jargon). Never issue formal legal rulings (fatwas) and never invent unverified citations. Respond ONLY in ${targetLangName}.`;
 
     const parts = [];
     if (referenceLabel) parts.push(`Reference: ${referenceLabel}`);

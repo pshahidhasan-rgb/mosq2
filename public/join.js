@@ -381,7 +381,9 @@ async function loadCardCommentary(segKeyVal, cardElOverride = null) {
         kind: ref.kind,
         surah: ref.surah,
         ayah: ref.ayah,
+        ayahEnd: ref.ayahEnd || null,
         book: ref.book,
+        bookTitle: ref.bookTitle || null,
         number: ref.number,
         grade: ref.grade,
         canonicalArabic: ref.canonicalArabic || seg.arabic || '',
@@ -452,6 +454,7 @@ async function requestSimpleAiInsideDrawer(segKeyVal) {
         text: pickText(seg, langAtRequest),
         contextArabic: (seg.reference && seg.reference.canonicalArabic) || seg.arabic || '',
         referenceLabel: seg.reference ? getLocalizedRefLabel(seg.reference, langAtRequest) : '',
+        referenceKind: (seg.reference && seg.reference.kind) || '',
         existingCommentary: commentaryEl ? commentaryEl.textContent : '',
         language: langAtRequest
       })
@@ -525,6 +528,7 @@ async function openAiExplainModal({ segKeyVal = null, selectedText = '' } = {}) 
         selectedText: selectedText || '',
         contextArabic: (seg && seg.arabic) || '',
         referenceLabel: refLabel,
+        referenceKind: (seg && seg.reference && seg.reference.kind) || '',
         language: langAtRequest
       })
     });

@@ -1637,7 +1637,9 @@ app.post('/api/scripture/explain', async (req, res) => {
       kind,
       surah: body.surah,
       ayah: body.ayah,
+      ayahEnd: body.ayahEnd || null,
       book: body.book,
+      bookTitle: typeof body.bookTitle === 'string' ? body.bookTitle.slice(0, 80) : null,
       number: body.number,
       grade: body.grade,
       canonicalArabic: typeof body.canonicalArabic === 'string' ? body.canonicalArabic.slice(0, 700) : '',
@@ -1662,6 +1664,7 @@ app.post('/api/scripture/ai-explain', async (req, res) => {
   const contextArabic = typeof body.contextArabic === 'string' ? body.contextArabic.trim().slice(0, 500) : '';
   const existingCommentary = typeof body.existingCommentary === 'string' ? body.existingCommentary.trim().slice(0, 900) : '';
   const referenceLabel = typeof body.referenceLabel === 'string' ? body.referenceLabel.trim().slice(0, 120) : '';
+  const referenceKind = body.referenceKind === 'quran' || body.referenceKind === 'hadith' ? body.referenceKind : '';
   const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim().slice(0, 10) : 'en';
 
   if (!text && !selectedText && !contextArabic) {
@@ -1674,6 +1677,7 @@ app.post('/api/scripture/ai-explain', async (req, res) => {
       selectedText,
       contextArabic,
       referenceLabel,
+      referenceKind,
       existingCommentary,
       language
     });

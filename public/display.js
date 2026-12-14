@@ -436,7 +436,7 @@
       '#arabic-col .para-item.current { font-size: ' + m.arabicCurrentPx + 'px !important; line-height: 1.65 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
       '#trans-col .para-item.history { font-size: ' + m.transHistoryPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
       '#trans-col .para-item.current { font-size: ' + m.transCurrentPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
-      '.tv-ref-pill { font-size: ' + m.refBadgePx + 'px !important; }\n';
+      '.tv-ref-inline { display: inline !important; font-size: inherit !important; font-family: inherit !important; font-weight: inherit !important; line-height: inherit !important; color: inherit !important; }\n';
 
     try {
       var styleEl = document.getElementById ? document.getElementById('tv-dynamic-font-style') : null;
@@ -1101,7 +1101,7 @@
 
   function setParagraphSpeechText(el, text) {
     if (!el) return;
-    var existingRef = el.querySelector ? el.querySelector('.tv-ref-row') : null;
+    var existingRef = el.querySelector ? el.querySelector('.tv-ref-inline') : null;
     if (!existingRef) {
       el.textContent = text;
       return;
@@ -1124,13 +1124,13 @@
     var label = getLocalizedRefLabel(reference, lang || targetLang);
     if (!label) return;
 
-    // Preserve paragraph text inside .para-text so text updates never erase the badge
+    // Preserve paragraph text inside .para-text so text updates never erase the inline reference
     var existingSpan = paraEl.querySelector ? paraEl.querySelector('.para-text') : null;
-    var existingRow = paraEl.querySelector ? paraEl.querySelector('.tv-ref-row') : null;
+    var existingInline = paraEl.querySelector ? paraEl.querySelector('.tv-ref-inline') : null;
     if (!existingSpan) {
       var rawText = paraEl.textContent || '';
-      if (existingRow && existingRow.parentNode) {
-        existingRow.parentNode.removeChild(existingRow);
+      if (existingInline && existingInline.parentNode) {
+        existingInline.parentNode.removeChild(existingInline);
         rawText = paraEl.textContent || '';
       }
       paraEl.textContent = '';
@@ -1138,26 +1138,16 @@
       existingSpan.className = 'para-text';
       existingSpan.textContent = rawText;
       paraEl.appendChild(existingSpan);
-    } else if (existingRow && existingRow.parentNode) {
-      existingRow.parentNode.removeChild(existingRow);
+    } else if (existingInline && existingInline.parentNode) {
+      existingInline.parentNode.removeChild(existingInline);
     }
 
-    var row = document.createElement('div');
-    row.className = 'tv-ref-row';
-    var pill = document.createElement('span');
-    var isQuran = reference.kind === 'quran';
-    pill.className = 'tv-ref-pill ' + (isQuran ? 'tv-ref-quran' : 'tv-ref-hadith');
-    var isRtlBadge = (lang || targetLang) === 'ar' || (lang || targetLang) === 'ur';
-    pill.style.direction = isRtlBadge ? 'rtl' : 'ltr';
-    if (isRtlBadge) {
-      pill.style.fontFamily = "'Amiri', 'Traditional Arabic', serif";
-    }
-    var m = computeTvTypographyMetrics();
-    pill.style.fontSize = m.refBadgePx + 'px';
-    pill.textContent = (isQuran ? '📖 ' : '📜 ') + label;
-    row.appendChild(pill);
-    paraEl.appendChild(row);
-    updateFeedVerticalPosition(m);
+    // Inline on the EXACT same line after the main text, inheriting TV font size, family, and color
+    var inlineRef = document.createElement('span');
+    inlineRef.className = 'tv-ref-inline';
+    inlineRef.textContent = ' (' + label + ')';
+    paraEl.appendChild(inlineRef);
+    updateFeedVerticalPosition(computeTvTypographyMetrics());
   }
 
   function handleReferenceDetected(payload) {
