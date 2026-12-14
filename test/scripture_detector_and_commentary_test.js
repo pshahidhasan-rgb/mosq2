@@ -395,7 +395,9 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
 
   console.log('\n=== 4. Testing Smart TV & Mobile Markup Invariants ===');
   const displayHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'display.html'), 'utf8');
-  assert.ok(displayHtml.includes('.tv-ref-inline'), 'display.html must style inline .tv-ref-inline matching TV typography');
+  const displayJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'display.js'), 'utf8');
+  assert.ok(displayHtml.includes('ARCHIVED: VERIFIED QURAN & HADITH INLINE REFERENCE'), 'display.html must archive inline TV reference CSS cleanly in comments');
+  assert.ok(displayJs.includes('ARCHIVED: TV INLINE REFERENCE DISPLAY (DISABLED BY REQUEST)'), 'display.js must disable TV references cleanly while preserving code in comments');
   assert.ok(!displayHtml.includes('.tv-ref-pill'), 'display.html must NOT use separate boxed .tv-ref-pill below text');
   assert.ok(!displayHtml.includes('clamp('), 'display.html must NOT use CSS clamp()');
   assert.ok(!displayHtml.includes('-webkit-box'), 'display.html must NOT use -webkit-box');

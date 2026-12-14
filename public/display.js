@@ -435,8 +435,7 @@
       '#arabic-col .para-item.history { font-size: ' + m.arabicHistoryPx + 'px !important; line-height: 1.65 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
       '#arabic-col .para-item.current { font-size: ' + m.arabicCurrentPx + 'px !important; line-height: 1.65 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
       '#trans-col .para-item.history { font-size: ' + m.transHistoryPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
-      '#trans-col .para-item.current { font-size: ' + m.transCurrentPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n' +
-      '.tv-ref-inline { display: inline !important; font-size: inherit !important; font-family: inherit !important; font-weight: inherit !important; line-height: inherit !important; color: inherit !important; }\n';
+      '#trans-col .para-item.current { font-size: ' + m.transCurrentPx + 'px !important; line-height: 1.5 !important; margin-bottom: ' + m.itemMarginPx + 'px !important; }\n';
 
     try {
       var styleEl = document.getElementById ? document.getElementById('tv-dynamic-font-style') : null;
@@ -1081,6 +1080,11 @@
     return '';
   }
 
+  // ─── ARCHIVED: TV INLINE REFERENCE DISPLAY (DISABLED BY REQUEST) ───
+  // Display TV intentionally renders pure Khutbah captions without scripture references.
+  // To re-enable inline TV references later, uncomment the bodies of renderTvReferenceBadge
+  // and handleReferenceDetected below, uncomment .tv-ref-inline in display.html, and uncomment
+  // the WS/feed calls in connectWebSocket() / startFeedSync().
   function getLocalizedRefLabel(reference, lang) {
     if (!reference) return '';
     var code = lang || targetLang || 'en';
@@ -1092,39 +1096,43 @@
 
   function getParagraphSpeechText(el) {
     if (!el) return '';
+    /* ARCHIVED FOR INLINE TV REFERENCES — UNCOMMENT TO RESTORE:
     if (el.querySelector) {
       var textSpan = el.querySelector('.para-text');
       if (textSpan) return textSpan.textContent || '';
     }
+    */
     return el.textContent || '';
   }
 
   function setParagraphSpeechText(el, text) {
     if (!el) return;
+    /* ARCHIVED FOR INLINE TV REFERENCES — UNCOMMENT TO RESTORE:
     var existingRef = el.querySelector ? el.querySelector('.tv-ref-inline') : null;
-    if (!existingRef) {
-      el.textContent = text;
+    if (existingRef) {
+      var textSpan = el.querySelector('.para-text');
+      if (textSpan) {
+        textSpan.textContent = text;
+      } else {
+        el.innerHTML = '';
+        var span = document.createElement('span');
+        span.className = 'para-text';
+        span.textContent = text;
+        el.appendChild(span);
+        el.appendChild(existingRef);
+      }
       return;
     }
-    var textSpan = el.querySelector('.para-text');
-    if (textSpan) {
-      textSpan.textContent = text;
-    } else {
-      el.innerHTML = '';
-      var span = document.createElement('span');
-      span.className = 'para-text';
-      span.textContent = text;
-      el.appendChild(span);
-      el.appendChild(existingRef);
-    }
+    */
+    el.textContent = text;
   }
 
-  function renderTvReferenceBadge(paraEl, reference, lang) {
+  function renderTvReferenceBadge(/* paraEl, reference, lang */) {
+    /* ARCHIVED TV INLINE REFERENCE RENDERER — UNCOMMENT TO RESTORE:
     if (!paraEl || !reference) return;
     var label = getLocalizedRefLabel(reference, lang || targetLang);
     if (!label) return;
 
-    // Preserve paragraph text inside .para-text so text updates never erase the inline reference
     var existingSpan = paraEl.querySelector ? paraEl.querySelector('.para-text') : null;
     var existingInline = paraEl.querySelector ? paraEl.querySelector('.tv-ref-inline') : null;
     if (!existingSpan) {
@@ -1142,22 +1150,22 @@
       existingInline.parentNode.removeChild(existingInline);
     }
 
-    // Inline on the EXACT same line after the main text, inheriting TV font size, family, and color
     var inlineRef = document.createElement('span');
     inlineRef.className = 'tv-ref-inline';
     inlineRef.textContent = ' (' + label + ')';
     paraEl.appendChild(inlineRef);
     updateFeedVerticalPosition(computeTvTypographyMetrics());
+    */
   }
 
-  function handleReferenceDetected(payload) {
+  function handleReferenceDetected(/* payload */) {
+    /* ARCHIVED TV REFERENCE HANDLER — UNCOMMENT TO RESTORE:
     if (!payload || !payload.reference) return;
     var seq = payload.seq || null;
     var ts = payload.timestamp || null;
     var seqKey = seq ? ('seq_' + seq) : (ts ? ('ts_' + String(ts).replace(/[^a-zA-Z0-9]/g, '')) : null);
     var ref = payload.reference;
 
-    // 1. Update matching recentFeedItems entry so language switching preserves localized badges
     var matchedItem = null;
     if (seq) {
       matchedItem = safeFind(recentFeedItems, function (it) { return it.seq === seq || it.seqKey === ('seq_' + seq); });
@@ -1169,7 +1177,6 @@
       matchedItem.reference = ref;
     }
 
-    // 2. Attach localized badge directly onto the matching translation paragraph on TV
     if (transFeed && seqKey) {
       var targetEl = transFeed.querySelector('[data-seq="' + seqKey + '"]');
       if (targetEl) {
@@ -1177,6 +1184,7 @@
         scrollFeedsToBottom();
       }
     }
+    */
   }
 
   function reRenderTranslationFeed() {
@@ -1901,9 +1909,11 @@
             if (data.seq && data.seq > lastSeqReceived) lastSeqReceived = data.seq;
             handleIncomingSpeech(data, true);
           }
+          /* ARCHIVED TV REFERENCE WS LISTENER — UNCOMMENT TO RESTORE:
           if (data.type === 'REFERENCE_DETECTED') {
             handleReferenceDetected(data);
           }
+          */
         } catch (_) {}
       };
 
@@ -2027,17 +2037,21 @@
               var sKey = it.seq ? ('seq_' + it.seq) : it.timestamp;
               if (sKey) seenKeys[sKey] = true;
               if (it.seq && it.seq > lastSeqReceived) lastSeqReceived = it.seq;
+              /* ARCHIVED TV REFERENCE FEED SYNC — UNCOMMENT TO RESTORE:
               if (it.reference) {
                 handleReferenceDetected({ seq: it.seq, timestamp: it.timestamp, reference: it.reference });
               }
+              */
             }
           }
         }
+        /* ARCHIVED TV REFERENCE FEED SYNC — UNCOMMENT TO RESTORE:
         if (data.recentReferences && data.recentReferences.length > 0) {
           for (var rIdx = 0; rIdx < data.recentReferences.length; rIdx++) {
             handleReferenceDetected(data.recentReferences[rIdx]);
           }
         }
+        */
       });
     }, 2000);
   }
