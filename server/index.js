@@ -55,6 +55,59 @@ app.get(['/tv', '/display'], (req, res) => {
   res.sendFile(path.join(__dirname, '../public/display.html'));
 });
 
+// Clean mobile join route (web fallback + Universal Links / App Links entry)
+app.get('/join', (req, res) => {
+  res.sendFile(path.join(__dirname, '../public/join.html'));
+});
+
+// Short mosque join route (web fallback + Universal Links / App Links entry)
+app.get('/s/:id', (req, res) => {
+  const id = encodeURIComponent(req.params.id || '');
+  const lang = req.query && req.query.lang ? `&lang=${encodeURIComponent(String(req.query.lang))}` : '';
+  res.redirect(`/join.html?session=${id}${lang}`);
+});
+
+// iOS Universal Links (Apple App Site Association) for zero-browser QR deep-linking
+app.get('/.well-known/apple-app-site-association', (req, res) => {
+  const teamId = (process.env.APPLE_TEAM_ID || 'TEAMID0000').trim();
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(JSON.stringify({
+    applinks: {
+      details: [
+        {
+          appIDs: [`${teamId}.ai.mishkah.mobile`],
+          components: [
+            { '/': '/join.html', comment: 'Mishkah Mosque QR Join' },
+            { '/': '/join', comment: 'Mishkah Clean QR Join' },
+            { '/': '/s/*', comment: 'Mishkah Short Join' }
+          ]
+        }
+      ]
+    }
+  }));
+});
+
+// Android App Links (Digital Asset Links) for zero-browser QR deep-linking
+app.get('/.well-known/assetlinks.json', (req, res) => {
+  const rawFingerprints = (process.env.ANDROID_SHA256_CERT_FINGERPRINTS || '').trim();
+  const fingerprints = rawFingerprints
+    ? rawFingerprints.split(',').map((fp) => fp.trim()).filter(Boolean)
+    : [];
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(JSON.stringify([
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: 'ai.mishkah.mobile',
+        sha256_cert_fingerprints: fingerprints
+      }
+    }
+  ]));
+});
+
 // Core Singletons
 const sessionManager = new SessionManager();
 const openrouterKey = process.env.OPENROUTER_API_KEY || process.env.GROQ_API_KEY;
@@ -1146,6 +1199,26 @@ app.get('/api/qrcode', async (req, res) => {
   } catch (err) {
     res.status(500).send(err.message);
   }
+});
+
+// Public mosque discovery endpoint for native mobile app (excludes temporary trials & secrets)
+app.get('/api/sessions/public', (req, res) => {
+  const activeSessions = sessionManager.getAllActiveSessions({ includeTemporary: false });
+  res.json({
+    sessions: activeSessions.map((s) => {
+      const stats = s.stats || sessionManager.getSessionStats(s.id);
+      return {
+        id: s.id,
+        mosqueName: s.mosqueName,
+        status: s.status,
+        isLive: s.status === 'active',
+        primaryLanguage: s.primaryLanguage || 'en',
+        activeListeners: (stats && typeof stats.activeListeners === 'number') ? stats.activeListeners : 0,
+        createdAt: s.createdAt
+      };
+    }),
+    serverTime: Date.now()
+  });
 });
 
 // List all mosque sessions (Admin only — excludes ephemeral trial sessions)

@@ -1,0 +1,83 @@
+import type { FontSizePreset } from '../constants/theme';
+
+export type SessionStatus = 'active' | 'paused' | 'ended';
+
+export interface PublicSession {
+  id: string;
+  mosqueName: string;
+  status: SessionStatus;
+  isLive: boolean;
+  primaryLanguage: string;
+  activeListeners: number;
+  createdAt?: string | number;
+}
+
+export interface ScriptureReference {
+  refId?: string;
+  kind: 'quran' | 'hadith';
+  surah?: number;
+  ayah?: number;
+  ayahEnd?: number | null;
+  book?: string;
+  bookTitle?: string | null;
+  number?: string | number;
+  grade?: string;
+  canonicalArabic?: string;
+  canonicalEnglish?: string;
+  reference?: string;
+  labels?: Record<string, string>;
+}
+
+export interface TranscriptSegment {
+  key: string;
+  seq?: number | null;
+  timestamp?: string | number | null;
+  arabic?: string;
+  text?: string;
+  translations: Record<string, string>;
+  reference?: ScriptureReference | null;
+  order: number;
+}
+
+export interface CommentaryResponse {
+  success?: boolean;
+  sourceType?: 'authentic_book' | 'ai_fallback' | string;
+  sourceBook?: string;
+  explanation?: string;
+}
+
+export interface AiExplainResponse {
+  success?: boolean;
+  aiAvailable?: boolean;
+  explanation?: string;
+}
+
+export interface RecentMosque {
+  id: string;
+  mosqueName: string;
+  serverUrl: string;
+  lastJoinedAt: number;
+}
+
+export interface SavedKhutbah {
+  id: string;
+  sessionId: string;
+  mosqueName: string;
+  language: string;
+  savedAt: number;
+  segments: TranscriptSegment[];
+}
+
+export interface UserPreferences {
+  language: string;
+  fontSize: FontSizePreset;
+  showArabic: boolean;
+  keepAwake: boolean;
+  serverUrl: string;
+}
+
+export interface ParsedQrTarget {
+  sessionId: string;
+  language?: string;
+  serverBaseUrl: string;
+}

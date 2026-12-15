@@ -1,0 +1,87 @@
+{
+  "expo": {
+    "name": "Mishkah AI",
+    "slug": "mishkah-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "mishkah",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#071510",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#071510"
+    },
+    "ios": {
+      "bundleIdentifier": "ai.mishkah.mobile",
+      "supportsTablet": true,
+      "associatedDomains": [
+        "applinks:187.52.124.4.sslip.io"
+      ],
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan mosque QR codes to join live Khutbah translations instantly without opening a browser.",
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
+    },
+    "android": {
+      "package": "ai.mishkah.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#071510",
+        "foregroundImage": "./assets/adaptive-icon.png"
+      },
+      "permissions": [
+        "CAMERA"
+      ],
+      "predictiveBackGestureEnabled": false,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "187.52.124.4.sslip.io",
+              "pathPrefix": "/join.html"
+            },
+            {
+              "scheme": "https",
+              "host": "187.52.124.4.sslip.io",
+              "pathPrefix": "/join"
+            },
+            {
+              "scheme": "https",
+              "host": "187.52.124.4.sslip.io",
+              "pathPrefix": "/s/"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Mishkah AI to scan mosque QR codes for live Khutbah translation."
+        }
+      ],
+      "expo-audio",
+      "expo-status-bar"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
