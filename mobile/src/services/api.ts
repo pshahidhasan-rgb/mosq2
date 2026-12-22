@@ -202,3 +202,280 @@ export async function fetchTtsAudioBuffer(
   }
   return res.arrayBuffer();
 }
+
+// ═══════════════════════════════════════════════════════════
+// SUPER-APP API HELPERS (Library, AI Scholar, Debater, Halal, Paywall)
+// ═══════════════════════════════════════════════════════════
+
+import type {
+  AiCitation,
+  CuratedBook,
+  Entitlement,
+  HadithEntry,
+  HalalNativeAd,
+  HalalScanResult,
+  KhutbahDigest,
+  LearningTrack,
+  LibrarySearchResult,
+  LibraryShelf,
+  MadhhabCode,
+  QuranAyahItem,
+  SurahSummary,
+} from '../types/superapp';
+
+export interface ApiQuotaError extends Error {
+  quotaExceeded?: boolean;
+  proRequired?: boolean;
+  entitlement?: Entitlement;
+}
+
+async function postAiJson<T>(url: string, body: unknown, timeoutMs = 24000): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err: ApiQuotaError = new Error(data.error || `HTTP ${res.status}`);
+      err.quotaExceeded = Boolean(data.quotaExceeded);
+      err.proRequired = Boolean(data.proRequired);
+      err.entitlement = data.entitlement;
+      throw err;
+    }
+    return data as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchLibraryCatalog(
+  serverUrl: string,
+  lang = 'en'
+): Promise<{ learningTracks: LearningTrack[]; shelves: LibraryShelf[] }> {
+  const base = normalizeServerUrl(serverUrl);
+  return fetchJson(`${base}/api/library/catalog?lang=${encodeURIComponent(lang)}`);
+}
+
+export async function fetchQuranSurahs(serverUrl: string, lang = 'en'): Promise<SurahSummary[]> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await fetchJson<{ surahs: SurahSummary[] }>(
+    `${base}/api/library/quran/surahs?lang=${encodeURIComponent(lang)}`
+  );
+  return res.surahs || [];
+}
+
+export async function fetchSurahDetail(
+  serverUrl: string,
+  num: number,
+  lang = 'en',
+  page = 1,
+  pageSize = 40
+): Promise<{
+  surah: SurahSummary;
+  page: number;
+  totalAyahs: number;
+  hasMore: boolean;
+  ayahs: QuranAyahItem[];
+}> {
+  const base = normalizeServerUrl(serverUrl);
+  return fetchJson(
+    `${base}/api/library/quran/surah/${num}?lang=${encodeURIComponent(lang)}&page=${page}&pageSize=${pageSize}`,
+    undefined,
+    20000
+  );
+}
+
+export async function fetchHadithCollection(
+  serverUrl: string,
+  bookId: string,
+  options: { page?: number; pageSize?: number; q?: string; lang?: string } = {}
+): Promise<{
+  collection: { id: string; title: string; arabicTitle: string; subtitle: string; count: number; tier: number };
+  page: number;
+  total: number;
+  hasMore: boolean;
+  items: HadithEntry[];
+}> {
+  const base = normalizeServerUrl(serverUrl);
+  const params = new URLSearchParams({
+    page: String(options.page || 1),
+    pageSize: String(options.pageSize || 20),
+    lang: options.lang || 'en',
+  });
+  if (options.q) params.set('q', options.q);
+  return fetchJson(`${base}/api/library/hadith/book/${encodeURIComponent(bookId)}?${params.toString()}`);
+}
+
+export async function fetchCuratedBook(serverUrl: string, bookId: string): Promise<CuratedBook> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await fetchJson<{ book: CuratedBook }>(`${base}/api/library/book/${encodeURIComponent(bookId)}`);
+  return res.book;
+}
+
+export async function searchIslamicLibrary(
+  serverUrl: string,
+  query: string,
+  genre = 'all',
+  limit = 16
+): Promise<LibrarySearchResult[]> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await fetchJson<{ results: LibrarySearchResult[] }>(
+    `${base}/api/library/search`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, genre, limit }),
+    },
+    16000
+  );
+  return res.results || [];
+}
+
+export async function fetchEntitlement(serverUrl: string, deviceId: string): Promise<Entitlement> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await fetchJson<{ entitlement: Entitlement }>(
+    `${base}/api/mobile/entitlement?deviceId=${encodeURIComponent(deviceId)}`
+  );
+  return res.entitlement;
+}
+
+export async function activateSubscriptionPlan(
+  serverUrl: string,
+  deviceId: string,
+  plan: string
+): Promise<Entitlement> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await postAiJson<{ entitlement: Entitlement }>(
+    `${base}/api/mobile/subscription/activate`,
+    { deviceId, plan },
+    10000
+  );
+  return res.entitlement;
+}
+
+export async function downgradeSubscriptionToFree(serverUrl: string, deviceId: string): Promise<Entitlement> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await postAiJson<{ entitlement: Entitlement }>(
+    `${base}/api/mobile/subscription/downgrade`,
+    { deviceId },
+    10000
+  );
+  return res.entitlement;
+}
+
+export async function fetchHalalAds(serverUrl: string, placement = 'library'): Promise<HalalNativeAd[]> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await fetchJson<{ ads: HalalNativeAd[] }>(
+    `${base}/api/mobile/halal-ads?placement=${encodeURIComponent(placement)}`,
+    undefined,
+    8000
+  );
+  return res.ads || [];
+}
+
+export async function postAiScholar(
+  serverUrl: string,
+  payload: {
+    deviceId: string;
+    question: string;
+    history: Array<{ role: 'user' | 'assistant'; content: string }>;
+    madhhab: MadhhabCode;
+    language: string;
+  }
+): Promise<{
+  answer: string;
+  citations: AiCitation[];
+  escalateToImam: boolean;
+  disclaimer: string;
+  provider?: string;
+  entitlement?: Entitlement;
+}> {
+  const base = normalizeServerUrl(serverUrl);
+  return postAiJson(`${base}/api/ai/scholar`, payload, 26000);
+}
+
+export async function postAiDebater(
+  serverUrl: string,
+  payload: {
+    deviceId: string;
+    message: string;
+    history: Array<{ role: 'user' | 'assistant'; content: string }>;
+    mode: 'seeker' | 'debate' | 'dawah_practice';
+    worldview: string;
+    topic?: string;
+    language: string;
+  }
+): Promise<{
+  reply: string;
+  keyTakeaways: string[];
+  suggestedFollowUps: string[];
+  citations: AiCitation[];
+  coachFeedback?: { strengths?: string; improve?: string; suggestedProof?: string } | null;
+  provider?: string;
+  entitlement?: Entitlement;
+}> {
+  const base = normalizeServerUrl(serverUrl);
+  return postAiJson(`${base}/api/ai/debater`, payload, 26000);
+}
+
+export async function postHalalScan(
+  serverUrl: string,
+  payload: {
+    deviceId: string;
+    imageBase64?: string;
+    mimeType?: string;
+    ingredientsText?: string;
+    barcode?: string;
+    madhhab: MadhhabCode;
+    language: string;
+  }
+): Promise<HalalScanResult & { entitlement?: Entitlement }> {
+  const base = normalizeServerUrl(serverUrl);
+  return postAiJson(`${base}/api/ai/halal-scan`, payload, 28000);
+}
+
+export async function postKhutbahDigest(
+  serverUrl: string,
+  payload: {
+    mosqueName: string;
+    transcripts: Array<{
+      arabic?: string;
+      text?: string;
+      translations?: Record<string, string>;
+      reference?: ScriptureReference | null;
+    }>;
+    language: string;
+  }
+): Promise<KhutbahDigest> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await postAiJson<{ digest: KhutbahDigest }>(`${base}/api/ai/khutbah-digest`, payload, 26000);
+  return res.digest;
+}
+
+export async function postPersonalTranscribeClip(
+  serverUrl: string,
+  payload: {
+    deviceId: string;
+    audioBase64?: string;
+    mimeType?: string;
+    textOverride?: string;
+    sourceLang: string;
+    targetLang: string;
+    durationMinutes?: number;
+  }
+): Promise<{
+  transcript: string;
+  translation: string;
+  reference: ScriptureReference | null;
+  requiresGeminiKey?: boolean;
+  sttProvider?: string;
+  entitlement?: Entitlement;
+}> {
+  const base = normalizeServerUrl(serverUrl);
+  return postAiJson(`${base}/api/mobile/transcribe-clip`, payload, 28000);
+}

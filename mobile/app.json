@@ -20,7 +20,10 @@
         "applinks:187.52.124.4.sslip.io"
       ],
       "infoPlist": {
-        "NSCameraUsageDescription": "Scan mosque QR codes to join live Khutbah translations instantly without opening a browser.",
+        "NSCameraUsageDescription": "Scan mosque QR codes and product ingredient labels for instant live translation and Halal verification.",
+        "NSPhotoLibraryUsageDescription": "Select a photo of an ingredient label to check Halal compliance.",
+        "NSLocationWhenInUseUsageDescription": "Calculate accurate local prayer times, Qibla direction, and traveler (Musafir) reminders privately on your device.",
+        "NSMicrophoneUsageDescription": "Use your phone microphone for personal live Khutbah translation and Hifz recitation checking.",
         "UIBackgroundModes": [
           "audio"
         ]
@@ -33,7 +36,11 @@
         "foregroundImage": "./assets/adaptive-icon.png"
       },
       "permissions": [
-        "CAMERA"
+        "CAMERA",
+        "RECORD_AUDIO",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "POST_NOTIFICATIONS"
       ],
       "predictiveBackGestureEnabled": false,
       "intentFilters": [
@@ -74,10 +81,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Mishkah AI to scan mosque QR codes for live Khutbah translation."
+          "cameraPermission": "Allow Mishkah AI to scan mosque QR codes and Halal product labels."
         }
       ],
       "expo-audio",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Mishkah AI to calculate accurate prayer times & Qibla direction locally on your device."
+        }
+      ],
+      "expo-notifications",
       "expo-status-bar"
     ],
     "experiments": {

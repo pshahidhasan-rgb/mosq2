@@ -10,17 +10,19 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { LanguageModal } from '../../src/components/LanguageModal';
-import { getLanguageOption } from '../../src/constants/languages';
-import { COLORS, DEFAULT_SERVER_URL, FONT_SCALE, type FontSizePreset } from '../../src/constants/theme';
-import { useApp } from '../../src/context/AppContext';
-import { fetchServerStatus } from '../../src/services/api';
-import { normalizeServerUrl } from '../../src/utils/qrParser';
+import { LanguageModal } from '../src/components/LanguageModal';
+import { getLanguageOption } from '../src/constants/languages';
+import { COLORS, DEFAULT_SERVER_URL, FONT_SCALE, type FontSizePreset } from '../src/constants/theme';
+import { useApp } from '../src/context/AppContext';
+import { fetchServerStatus } from '../src/services/api';
+import { normalizeServerUrl } from '../src/utils/qrParser';
 
 const PRESETS: FontSizePreset[] = ['S', 'M', 'L', 'XL'];
 
 export default function SettingsScreen() {
+  const router = useRouter();
   const { preferences, updatePreferences } = useApp();
   const [langModalVisible, setLangModalVisible] = useState(false);
   const [serverDraft, setServerDraft] = useState(preferences.serverUrl);
@@ -57,6 +59,10 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content}>
+        <TouchableOpacity onPress={() => router.back()} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+          <Ionicons name="chevron-back" size={20} color={COLORS.emeraldLight} />
+          <Text style={{ color: COLORS.emeraldLight, fontSize: 13.5, fontWeight: '700' }}>Back</Text>
+        </TouchableOpacity>
         <Text style={styles.title}>Settings</Text>
         <Text style={styles.subtitle}>Personalize your Khutbah reading & voice experience</Text>
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -14,17 +14,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { HalalNativeAdCard } from '../../src/components/HalalNativeAdCard';
 import { LanguageModal } from '../../src/components/LanguageModal';
 import { getLanguageOption } from '../../src/constants/languages';
 import { COLORS } from '../../src/constants/theme';
 import { useApp } from '../../src/context/AppContext';
 import { fetchPublicSessions } from '../../src/services/api';
 import type { PublicSession } from '../../src/types/session';
+import { computePrayerDay, formatTimeShort, PRAYER_LABELS } from '../../src/utils/prayerTimes';
 import { parseQrTarget } from '../../src/utils/qrParser';
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { preferences, updatePreferences, recentMosques } = useApp();
+  const { preferences, updatePreferences, prayerSettings, entitlement, recentMosques } = useApp();
 
   const [sessions, setSessions] = useState<PublicSession[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,8 +35,20 @@ export default function HomeScreen() {
   const [manualInput, setManualInput] = useState('');
   const [manualError, setManualError] = useState('');
   const [langModalVisible, setLangModalVisible] = useState(false);
+  const [tick, setTick] = useState(0);
 
   const currentLang = getLanguageOption(preferences.language);
+
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 15000);
+    return () => clearInterval(id);
+  }, []);
+
+  const prayerDay = useMemo(
+    () => computePrayerDay(prayerSettings, new Date()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [prayerSettings, tick]
+  );
 
   const loadSessions = useCallback(
     async (isRefresh = false) => {
@@ -92,62 +106,130 @@ export default function HomeScreen() {
         style={styles.scroll}
         contentContainerStyle={styles.content}
         refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => loadSessions(true)}
-            tintColor={COLORS.emerald}
-          />
+          <RefreshControl refreshing={refreshing} onRefresh={() => loadSessions(true)} tintColor={COLORS.emerald} />
         }
       >
-        {/* Top Brand Bar */}
+        {/* Brand Header */}
         <View style={styles.brandBar}>
           <View style={styles.brandLeft}>
-            <Image
-              source={require('../../assets/icon.png')}
-              style={styles.logo}
-              resizeMode="cover"
-            />
-            <View>
-              <Text style={styles.brandTitle}>Mishkah AI</Text>
-              <Text style={styles.brandSub}>Live Mosque Khutbah Translation</Text>
+            <Image source={require('../../assets/icon.png')} style={styles.logo} resizeMode="cover" />
+            <View style={{ flexShrink: 1 }}>
+              <Text style={styles.brandTitle} numberOfLines={1}>Mishkah AI</Text>
+              <Text style={styles.brandSub} numberOfLines={1}>Live Mosque Companion</Text>
             </View>
           </View>
 
+          <View style={styles.headerRight}>
+            <TouchableOpacity
+              style={[styles.proPill, entitlement.isPro && styles.proPillActive]}
+              onPress={() => router.push('/paywall')}
+            >
+              <Ionicons
+                name={entitlement.isPro ? 'checkmark-circle' : 'diamond-outline'}
+                size={13}
+                color={entitlement.isPro ? COLORS.emeraldLight : COLORS.goldLight}
+              />
+              <Text style={[styles.proPillText, entitlement.isPro && { color: COLORS.emeraldLight }]}>
+                {entitlement.isPro ? 'PRO' : 'Go Pro'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.langPill} onPress={() => setLangModalVisible(true)}>
+              <Text style={styles.langFlag}>{currentLang.flag}</Text>
+              <Text style={styles.langCode}>{currentLang.code.toUpperCase()}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Next Prayer Countdown Banner */}
+        <TouchableOpacity
+          activeOpacity={0.85}
+          style={styles.prayerBanner}
+          onPress={() => router.push('/(tabs)/prayer')}
+        >
+          <View>
+            <Text style={styles.prayerCity}>{prayerSettings.cityName} • {prayerDay.hijriDateText}</Text>
+            <Text style={styles.prayerTitle}>
+              Next: {PRAYER_LABELS[prayerDay.nextPrayer]} at {formatTimeShort(prayerDay.nextPrayerTime)}
+            </Text>
+          </View>
+          <View style={styles.countdownBadge}>
+            <Text style={styles.countdownText}>{prayerDay.countdownText}</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* Dual Hero Action Row */}
+        <View style={styles.heroRow}>
           <TouchableOpacity
-            style={styles.langPill}
-            onPress={() => setLangModalVisible(true)}
-            activeOpacity={0.8}
+            activeOpacity={0.88}
+            style={{ flex: 1.15 }}
+            onPress={() => router.push('/scan')}
           >
-            <Text style={styles.langFlag}>{currentLang.flag}</Text>
-            <Text style={styles.langCode}>{currentLang.code.toUpperCase()}</Text>
-            <Ionicons name="chevron-down" size={14} color={COLORS.emeraldLight} />
+            <LinearGradient
+              colors={['#10b981', '#059669']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.heroTile}
+            >
+              <Ionicons name="qr-code-outline" size={26} color={COLORS.bg} />
+              <Text style={styles.heroTileTitle}>Scan Mosque QR</Text>
+              <Text style={styles.heroTileSub}>Zero-browser live Khutbah</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.88}
+            style={{ flex: 1 }}
+            onPress={() => router.push('/tools/personal-translator')}
+          >
+            <View style={styles.heroTileSecondary}>
+              <Ionicons name="mic-outline" size={25} color={COLORS.emeraldLight} />
+              <Text style={styles.heroSecTitle}>Translate Mic</Text>
+              <Text style={styles.heroSecSub}>Any sermon anywhere</Text>
+            </View>
           </TouchableOpacity>
         </View>
 
-        {/* Tarjam-Inspired Hero QR Scanner CTA */}
-        <TouchableOpacity
-          activeOpacity={0.88}
-          onPress={() => router.push('/(tabs)/scan')}
-          style={styles.heroWrap}
-        >
-          <LinearGradient
-            colors={['#10b981', '#059669', '#065f46']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.heroCard}
+        {/* 4-Tile Super-App Quick Hub */}
+        <View style={styles.quickGrid}>
+          <TouchableOpacity
+            style={styles.quickTile}
+            onPress={() => router.push({ pathname: '/(tabs)/ai', params: { tab: 'scholar' } })}
           >
-            <View style={styles.heroIconWrap}>
-              <Ionicons name="qr-code-outline" size={32} color={COLORS.bg} />
+            <View style={[styles.quickIcon, { backgroundColor: COLORS.emeraldMuted }]}>
+              <Ionicons name="school-outline" size={20} color={COLORS.emeraldLight} />
             </View>
-            <View style={styles.heroTextCol}>
-              <Text style={styles.heroTitle}>Scan Mosque QR Code</Text>
-              <Text style={styles.heroSubtitle}>
-                Opens live Khutbah translation & studio audio directly in the app — no browser needed.
-              </Text>
+            <Text style={styles.quickLabel}>AI Scholar</Text>
+            <Text style={styles.quickSub}>Cited Fiqh & Q&A</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.quickTile}
+            onPress={() => router.push({ pathname: '/(tabs)/ai', params: { tab: 'debater' } })}
+          >
+            <View style={[styles.quickIcon, { backgroundColor: COLORS.goldMuted }]}>
+              <Ionicons name="chatbubbles-outline" size={20} color={COLORS.goldLight} />
             </View>
-            <Ionicons name="chevron-forward" size={22} color="rgba(7,21,16,0.75)" />
-          </LinearGradient>
-        </TouchableOpacity>
+            <Text style={styles.quickLabel}>Explore / Debate</Text>
+            <Text style={styles.quickSub}>Non-Muslim & Dawah</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.quickTile} onPress={() => router.push('/tools/halal-scanner')}>
+            <View style={[styles.quickIcon, { backgroundColor: COLORS.emeraldMuted }]}>
+              <Ionicons name="scan-outline" size={20} color={COLORS.emeraldLight} />
+            </View>
+            <Text style={styles.quickLabel}>Halal Scanner</Text>
+            <Text style={styles.quickSub}>Photo, Barcode & E#</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.quickTile} onPress={() => router.push('/tools/zakat')}>
+            <View style={[styles.quickIcon, { backgroundColor: COLORS.goldMuted }]}>
+              <Ionicons name="calculator-outline" size={20} color={COLORS.goldLight} />
+            </View>
+            <Text style={styles.quickLabel}>Zakat Calc</Text>
+            <Text style={styles.quickSub}>Transparent formula</Text>
+          </TouchableOpacity>
+        </View>
 
         {/* Live Mosques Section */}
         <View style={styles.sectionHeader}>
@@ -167,12 +249,12 @@ export default function HomeScreen() {
           </View>
         ) : networkError ? (
           <View style={styles.stateBox}>
-            <Ionicons name="cloud-offline-outline" size={24} color={COLORS.danger} />
+            <Ionicons name="cloud-offline-outline" size={22} color={COLORS.danger} />
             <Text style={styles.stateText}>{networkError}</Text>
           </View>
         ) : sessions.length === 0 ? (
           <View style={styles.stateBox}>
-            <Ionicons name="radio-outline" size={24} color={COLORS.textMuted} />
+            <Ionicons name="radio-outline" size={22} color={COLORS.textMuted} />
             <Text style={styles.stateText}>
               No active Khutbah broadcast right now. Scan a mosque QR code or enter a code below.
             </Text>
@@ -194,29 +276,19 @@ export default function HomeScreen() {
                       <View
                         style={[
                           styles.statusBadge,
-                          live
-                            ? styles.badgeLive
-                            : paused
-                            ? styles.badgePaused
-                            : styles.badgeEnded,
+                          live ? styles.badgeLive : paused ? styles.badgePaused : styles.badgeEnded,
                         ]}
                       >
                         <Text
                           style={[
                             styles.statusBadgeText,
-                            live
-                              ? styles.badgeTextLive
-                              : paused
-                              ? styles.badgeTextPaused
-                              : styles.badgeTextEnded,
+                            live ? styles.badgeTextLive : paused ? styles.badgeTextPaused : styles.badgeTextEnded,
                           ]}
                         >
                           {live ? '● LIVE' : paused ? '⏸ PAUSED' : 'ENDED'}
                         </Text>
                       </View>
-                      <Text style={styles.listenerCount}>
-                        {item.activeListeners} listening
-                      </Text>
+                      <Text style={styles.listenerCount}>{item.activeListeners} listening</Text>
                     </View>
                     <Text style={styles.mosqueName} numberOfLines={1}>
                       {item.mosqueName}
@@ -235,7 +307,7 @@ export default function HomeScreen() {
         )}
 
         {/* Join by Code / Link */}
-        <Text style={[styles.sectionTitle, { marginTop: 22, marginBottom: 10 }]}>
+        <Text style={[styles.sectionTitle, { marginTop: 18, marginBottom: 8 }]}>
           Join by Mosque Code or Link
         </Text>
         <View style={styles.manualCard}>
@@ -264,34 +336,34 @@ export default function HomeScreen() {
         {/* Recent Mosques */}
         {recentMosques.length > 0 && (
           <>
-            <Text style={[styles.sectionTitle, { marginTop: 22, marginBottom: 10 }]}>
+            <Text style={[styles.sectionTitle, { marginTop: 18, marginBottom: 8 }]}>
               Recent Mosques
             </Text>
             <View style={styles.recentList}>
-              {recentMosques.slice(0, 5).map((mosque) => (
+              {recentMosques.slice(0, 4).map((mosque) => (
                 <TouchableOpacity
                   key={mosque.id}
                   style={styles.recentItem}
-                  activeOpacity={0.8}
                   onPress={() => openSession(mosque.id, mosque.serverUrl)}
                 >
                   <View style={styles.recentIcon}>
-                    <Ionicons name="time-outline" size={18} color={COLORS.emeraldLight} />
+                    <Ionicons name="time-outline" size={17} color={COLORS.emeraldLight} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.recentName} numberOfLines={1}>
                       {mosque.mosqueName}
                     </Text>
-                    <Text style={styles.recentSub} numberOfLines={1}>
-                      {mosque.id}
-                    </Text>
+                    <Text style={styles.recentSub}>{mosque.id}</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+                  <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
                 </TouchableOpacity>
               ))}
             </View>
           </>
         )}
+
+        {/* Respectful Halal Native Ad Card (Free Tier Only) */}
+        <HalalNativeAdCard placement="home" indexSeed={0} />
       </ScrollView>
 
       <LanguageModal
@@ -305,147 +377,112 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-  },
-  scroll: {
-    flex: 1,
-  },
-  content: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 32,
-  },
-  brandBar: {
+  safeArea: { flex: 1, backgroundColor: COLORS.bg },
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: 15, paddingTop: 10, paddingBottom: 26 },
+  brandBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, gap: 8 },
+  brandLeft: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 },
+  logo: { width: 38, height: 38, borderRadius: 11 },
+  brandTitle: { fontSize: 17.5, fontWeight: '800', color: COLORS.text },
+  brandSub: { fontSize: 11, color: COLORS.textMuted },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  proPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 18,
+    gap: 4,
+    backgroundColor: COLORS.goldMuted,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
   },
-  brandLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
+  proPillActive: {
+    backgroundColor: COLORS.emeraldMuted,
+    borderColor: COLORS.emerald,
   },
-  logo: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-  },
-  brandTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: COLORS.text,
-    letterSpacing: -0.3,
-  },
-  brandSub: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    marginTop: 1,
-  },
+  proPillText: { fontSize: 11.5, fontWeight: '800', color: COLORS.goldLight },
   langPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     backgroundColor: COLORS.card,
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 999,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
   },
-  langFlag: {
-    fontSize: 15,
-  },
-  langCode: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.emeraldLight,
-  },
-  heroWrap: {
-    borderRadius: 20,
-    overflow: 'hidden',
-    marginBottom: 22,
-    shadowColor: COLORS.emerald,
-    shadowOpacity: 0.28,
-    shadowRadius: 12,
-    elevation: 5,
-  },
-  heroCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    padding: 18,
-  },
-  heroIconWrap: {
-    width: 54,
-    height: 54,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255,255,255,0.28)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroTextCol: {
-    flex: 1,
-  },
-  heroTitle: {
-    fontSize: 17.5,
-    fontWeight: '800',
-    color: COLORS.bg,
-  },
-  heroSubtitle: {
-    fontSize: 12.5,
-    color: 'rgba(7,21,16,0.82)',
-    lineHeight: 17.5,
-    marginTop: 3,
-    fontWeight: '600',
-  },
-  sectionHeader: {
+  langFlag: { fontSize: 13.5 },
+  langCode: { fontSize: 11.5, fontWeight: '800', color: COLORS.emeraldLight },
+  prayerBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 15,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 12,
   },
-  sectionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  prayerCity: { fontSize: 11.5, color: COLORS.textMuted, fontWeight: '600' },
+  prayerTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text, marginTop: 2 },
+  countdownBadge: {
+    backgroundColor: COLORS.emeraldMuted,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
   },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.emerald,
+  countdownText: { color: COLORS.emeraldLight, fontWeight: '800', fontSize: 12.5 },
+  heroRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
+  heroTile: { borderRadius: 18, padding: 15, gap: 4, minHeight: 112, justifyContent: 'space-between' },
+  heroTileTitle: { fontSize: 15.5, fontWeight: '800', color: COLORS.bg, marginTop: 6 },
+  heroTileSub: { fontSize: 11.5, fontWeight: '600', color: 'rgba(7,21,16,0.8)' },
+  heroTileSecondary: {
+    borderRadius: 18,
+    padding: 15,
+    gap: 4,
+    minHeight: 112,
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
   },
-  sectionTitle: {
-    fontSize: 15.5,
-    fontWeight: '800',
-    color: COLORS.text,
+  heroSecTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text, marginTop: 6 },
+  heroSecSub: { fontSize: 11.5, color: COLORS.textMuted },
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginBottom: 18 },
+  quickTile: {
+    width: '48.5%',
+    backgroundColor: COLORS.card,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 14,
+    padding: 12,
+    gap: 3,
   },
-  refreshLink: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.emeraldLight,
-  },
+  quickIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 3 },
+  quickLabel: { fontSize: 13.5, fontWeight: '800', color: COLORS.text },
+  quickSub: { fontSize: 11, color: COLORS.textMuted },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.emerald },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text },
+  refreshLink: { fontSize: 12.5, fontWeight: '700', color: COLORS.emeraldLight },
   stateBox: {
     backgroundColor: COLORS.card,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 16,
-    padding: 20,
+    borderRadius: 15,
+    padding: 16,
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
   },
-  stateText: {
-    color: COLORS.textMuted,
-    fontSize: 13.5,
-    textAlign: 'center',
-    lineHeight: 19,
-  },
-  sessionList: {
-    gap: 10,
-  },
+  stateText: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 18 },
+  sessionList: { gap: 9 },
   sessionCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -453,142 +490,61 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.card,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 16,
-    padding: 15,
-    gap: 12,
+    borderRadius: 15,
+    padding: 13,
+    gap: 10,
   },
-  sessionLeft: {
-    flex: 1,
-  },
-  sessionStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 6,
-  },
-  statusBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  badgeLive: {
-    backgroundColor: COLORS.emeraldMuted,
-    borderColor: 'rgba(16, 185, 129, 0.45)',
-  },
-  badgePaused: {
-    backgroundColor: COLORS.goldMuted,
-    borderColor: 'rgba(245, 158, 11, 0.45)',
-  },
-  badgeEnded: {
-    backgroundColor: COLORS.dangerMuted,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
-  },
-  statusBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
+  sessionLeft: { flex: 1 },
+  sessionStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 5 },
+  statusBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, borderWidth: 1 },
+  badgeLive: { backgroundColor: COLORS.emeraldMuted, borderColor: 'rgba(16,185,129,0.45)' },
+  badgePaused: { backgroundColor: COLORS.goldMuted, borderColor: 'rgba(245,158,11,0.45)' },
+  badgeEnded: { backgroundColor: COLORS.dangerMuted, borderColor: 'rgba(239,68,68,0.4)' },
+  statusBadgeText: { fontSize: 10, fontWeight: '800' },
   badgeTextLive: { color: COLORS.emeraldLight },
   badgeTextPaused: { color: COLORS.goldLight },
   badgeTextEnded: { color: COLORS.danger },
-  listenerCount: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    fontWeight: '600',
-  },
-  mosqueName: {
-    fontSize: 16.5,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  sessionCode: {
-    fontSize: 12,
-    color: COLORS.textSubtle,
-    marginTop: 2,
-  },
+  listenerCount: { fontSize: 11.5, color: COLORS.textMuted, fontWeight: '600' },
+  mosqueName: { fontSize: 15.5, fontWeight: '800', color: COLORS.text },
+  sessionCode: { fontSize: 11.5, color: COLORS.textSubtle, marginTop: 2 },
   joinCircle: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     backgroundColor: COLORS.emerald,
     borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
   },
-  joinCircleText: {
-    color: COLORS.bg,
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  manualCard: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 16,
-    padding: 12,
-  },
-  manualRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
+  joinCircleText: { color: COLORS.bg, fontSize: 13, fontWeight: '800' },
+  manualCard: { backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: 11 },
+  manualRow: { flexDirection: 'row', gap: 8 },
   manualInput: {
     flex: 1,
     backgroundColor: COLORS.bg,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderRadius: 11,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
     color: COLORS.text,
-    fontSize: 14,
+    fontSize: 13.5,
   },
-  manualBtn: {
-    backgroundColor: COLORS.emerald,
-    borderRadius: 12,
-    paddingHorizontal: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  manualBtnText: {
-    color: COLORS.bg,
-    fontWeight: '800',
-    fontSize: 14.5,
-  },
-  errorText: {
-    color: COLORS.danger,
-    fontSize: 12.5,
-    marginTop: 8,
-  },
-  recentList: {
-    gap: 8,
-  },
+  manualBtn: { backgroundColor: COLORS.emerald, borderRadius: 11, paddingHorizontal: 16, justifyContent: 'center' },
+  manualBtnText: { color: COLORS.bg, fontWeight: '800', fontSize: 13.5 },
+  errorText: { color: COLORS.danger, fontSize: 12, marginTop: 6 },
+  recentList: { gap: 7, marginBottom: 8 },
   recentItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     backgroundColor: COLORS.card,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 14,
-    padding: 12,
+    borderRadius: 13,
+    padding: 11,
   },
-  recentIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: COLORS.emeraldMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  recentName: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  recentSub: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    marginTop: 1,
-  },
+  recentIcon: { width: 32, height: 32, borderRadius: 9, backgroundColor: COLORS.emeraldMuted, alignItems: 'center', justifyContent: 'center' },
+  recentName: { fontSize: 14, fontWeight: '700', color: COLORS.text },
+  recentSub: { fontSize: 11.5, color: COLORS.textMuted },
 });

@@ -3,10 +3,10 @@ import { Alert, FlatList, Platform, StyleSheet, Text, TouchableOpacity, View } f
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { getLanguageOption } from '../../src/constants/languages';
-import { COLORS } from '../../src/constants/theme';
-import { useApp } from '../../src/context/AppContext';
-import { formatSavedDate } from '../../src/utils/segmentHelpers';
+import { getLanguageOption } from '../src/constants/languages';
+import { COLORS } from '../src/constants/theme';
+import { useApp } from '../src/context/AppContext';
+import { formatSavedDate } from '../src/utils/segmentHelpers';
 
 export default function SavedScreen() {
   const router = useRouter();
@@ -26,6 +26,10 @@ export default function SavedScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+          <Ionicons name="chevron-back" size={20} color={COLORS.emeraldLight} />
+          <Text style={{ color: COLORS.emeraldLight, fontSize: 13.5, fontWeight: '700' }}>Back</Text>
+        </TouchableOpacity>
         <Text style={styles.title}>Saved Khutbahs</Text>
         <Text style={styles.subtitle}>Read offline anytime with scripture references</Text>
       </View>

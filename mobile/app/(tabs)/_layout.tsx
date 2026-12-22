@@ -24,7 +24,7 @@ export default function TabsLayout() {
           paddingBottom: bottomPad,
         },
         tabBarLabelStyle: {
-          fontSize: 11.5,
+          fontSize: 11,
           fontWeight: '700',
         },
       }}
@@ -36,46 +36,59 @@ export default function TabsLayout() {
           tabBarIcon: ({ focused }) => (
             <Ionicons
               name={focused ? 'home' : 'home-outline'}
-              size={22}
+              size={21}
               color={focused ? COLORS.emeraldLight : COLORS.textMuted}
             />
           ),
         }}
       />
       <Tabs.Screen
-        name="scan"
+        name="prayer"
         options={{
-          title: 'Scan QR',
+          title: 'Prayer',
           tabBarIcon: ({ focused }) => (
             <Ionicons
-              name={focused ? 'qr-code' : 'qr-code-outline'}
-              size={22}
+              name={focused ? 'time' : 'time-outline'}
+              size={21}
               color={focused ? COLORS.emeraldLight : COLORS.textMuted}
             />
           ),
         }}
       />
       <Tabs.Screen
-        name="saved"
+        name="library"
         options={{
-          title: 'Saved',
+          title: 'Library',
           tabBarIcon: ({ focused }) => (
             <Ionicons
-              name={focused ? 'bookmarks' : 'bookmarks-outline'}
-              size={22}
+              name={focused ? 'book' : 'book-outline'}
+              size={21}
               color={focused ? COLORS.emeraldLight : COLORS.textMuted}
             />
           ),
         }}
       />
       <Tabs.Screen
-        name="settings"
+        name="ai"
         options={{
-          title: 'Settings',
+          title: 'AI Guide',
           tabBarIcon: ({ focused }) => (
             <Ionicons
-              name={focused ? 'settings' : 'settings-outline'}
-              size={22}
+              name={focused ? 'sparkles' : 'sparkles-outline'}
+              size={21}
+              color={focused ? COLORS.emeraldLight : COLORS.textMuted}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="more"
+        options={{
+          title: 'More',
+          tabBarIcon: ({ focused }) => (
+            <Ionicons
+              name={focused ? 'grid' : 'grid-outline'}
+              size={21}
               color={focused ? COLORS.emeraldLight : COLORS.textMuted}
             />
           ),

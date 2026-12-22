@@ -10,6 +10,7 @@ chatbot/sessions/
 data/sessions.json
 data/debug/
 data/scripture/
+data/mobile_accounts.json
 mobile/node_modules/
 mobile/.expo/
 mobile/dist/

@@ -427,8 +427,27 @@ class ScriptureCommentaryService {
   }
 
   async _callLlm(systemPrompt, userPrompt, maxTokens = 360) {
-    // Provider priority: MixRoute (primary — zero-markup, gemini-3.5-flash-lite + Flash fallbacks)
-    // -> Gemini Direct -> Groq -> OpenAI -> OpenRouter
+    // Provider priority: Gemini Direct (primary when GEMINI_API_KEY is configured)
+    // -> MixRoute (fallback — zero-markup, gemini-3.5-flash-lite + Flash fallbacks)
+    // -> Groq -> OpenAI -> OpenRouter
+    if (this.geminiKey) {
+      const geminiModels = Array.from(new Set([this.geminiModel, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+      for (const model of geminiModels) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`;
+        const data = await fetchJsonTimeout(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { temperature: 0.25, maxOutputTokens: maxTokens }
+          })
+        }, 10000);
+        const content = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+        if (content && content.trim()) return content.trim();
+      }
+    }
+
     if (this.mixrouteKey) {
       for (let i = 0; i < this.mixrouteFallbackModels.length; i++) {
         const model = this.mixrouteFallbackModels[i];
@@ -453,21 +472,6 @@ class ScriptureCommentaryService {
         const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
         if (content && content.trim()) return content.trim();
       }
-    }
-
-    if (this.geminiKey) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.geminiModel)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`;
-      const data = await fetchJsonTimeout(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: { temperature: 0.25, maxOutputTokens: maxTokens }
-        })
-      }, 9000);
-      const content = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
-      if (content && content.trim()) return content.trim();
     }
 
     if (this.groqKey) {

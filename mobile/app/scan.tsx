@@ -12,9 +12,9 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../../src/constants/theme';
-import { useApp } from '../../src/context/AppContext';
-import { parseQrTarget } from '../../src/utils/qrParser';
+import { COLORS } from '../src/constants/theme';
+import { useApp } from '../src/context/AppContext';
+import { parseQrTarget } from '../src/utils/qrParser';
 
 export default function ScanQrScreen() {
   const router = useRouter();
@@ -165,6 +165,10 @@ export default function ScanQrScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backRow}>
+          <Ionicons name="chevron-back" size={20} color={COLORS.emeraldLight} />
+          <Text style={styles.backLabel}>Back</Text>
+        </TouchableOpacity>
         <Text style={styles.headerTitle}>Scan Mosque QR</Text>
         <Text style={styles.headerSub}>Instant in-app join — zero browser redirects</Text>
       </View>
@@ -211,6 +215,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 12,
   },
+  backRow: { flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 6 },
+  backLabel: { color: COLORS.emeraldLight, fontSize: 13.5, fontWeight: '700' },
   headerTitle: {
     fontSize: 21,
     fontWeight: '800',

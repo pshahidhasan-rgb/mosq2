@@ -1,12 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEFAULT_SERVER_URL } from '../constants/theme';
+import { DEFAULT_PRAYER_SETTINGS } from '../utils/prayerTimes';
 import type { RecentMosque, SavedKhutbah, UserPreferences } from '../types/session';
+import type { Entitlement, MadhhabCode, PrayerSettings } from '../types/superapp';
 
 const KEYS = {
   PREFS: 'mishkah_mobile_prefs_v1',
   RECENT_MOSQUES: 'mishkah_mobile_recent_mosques_v1',
   SAVED_KHUTBAHS: 'mishkah_mobile_saved_khutbahs_v1',
   CLIENT_ID: 'mishkah_mobile_client_id_v1',
+  PRAYER_SETTINGS: 'mishkah_mobile_prayer_settings_v1',
+  MADHHAB: 'mishkah_mobile_madhhab_v1',
+  ENTITLEMENT: 'mishkah_mobile_entitlement_v1',
+  HIFZ_PROGRESS: 'mishkah_mobile_hifz_v1',
 } as const;
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -91,4 +97,77 @@ export async function getOrCreateClientId(): Promise<string> {
   } catch {
     return `mob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   }
+}
+
+export async function loadPrayerSettings(): Promise<PrayerSettings> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.PRAYER_SETTINGS);
+    if (!raw) return DEFAULT_PRAYER_SETTINGS;
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_PRAYER_SETTINGS,
+      ...(parsed && typeof parsed === 'object' ? parsed : {}),
+      alerts: {
+        ...DEFAULT_PRAYER_SETTINGS.alerts,
+        ...(parsed?.alerts && typeof parsed.alerts === 'object' ? parsed.alerts : {}),
+      },
+    };
+  } catch {
+    return DEFAULT_PRAYER_SETTINGS;
+  }
+}
+
+export async function savePrayerSettings(settings: PrayerSettings): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.PRAYER_SETTINGS, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function loadMadhhab(): Promise<MadhhabCode> {
+  try {
+    const val = await AsyncStorage.getItem(KEYS.MADHHAB);
+    if (val && ['general', 'hanafi', 'shafii', 'maliki', 'hanbali'].includes(val)) {
+      return val as MadhhabCode;
+    }
+  } catch {}
+  return 'general';
+}
+
+export async function saveMadhhab(code: MadhhabCode): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.MADHHAB, code);
+  } catch {}
+}
+
+export async function loadCachedEntitlement(): Promise<Entitlement | null> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.ENTITLEMENT);
+    return raw ? (JSON.parse(raw) as Entitlement) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedEntitlement(ent: Entitlement): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.ENTITLEMENT, JSON.stringify(ent));
+  } catch {}
+}
+
+export async function loadHifzMastered(): Promise<string[]> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.HIFZ_PROGRESS);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveHifzMastered(keys: string[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.HIFZ_PROGRESS, JSON.stringify(keys));
+  } catch {}
 }

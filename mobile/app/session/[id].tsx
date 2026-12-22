@@ -15,6 +15,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { Ionicons } from '@expo/vector-icons';
 import { AiExplainModal, type AiExplainRequestTarget } from '../../src/components/AiExplainModal';
 import { AudioPlayerBar } from '../../src/components/AudioPlayerBar';
+import { KhutbahDigestModal } from '../../src/components/KhutbahDigestModal';
 import { LanguageModal } from '../../src/components/LanguageModal';
 import { ReadingOptionsModal } from '../../src/components/ReadingOptionsModal';
 import { TranscriptCard } from '../../src/components/TranscriptCard';
@@ -23,6 +24,8 @@ import { COLORS, FONT_SCALE } from '../../src/constants/theme';
 import { useApp } from '../../src/context/AppContext';
 import { useKhutbahAudio } from '../../src/hooks/useKhutbahAudio';
 import { useLiveSession } from '../../src/hooks/useLiveSession';
+import { postKhutbahDigest } from '../../src/services/api';
+import type { KhutbahDigest } from '../../src/types/superapp';
 import { normalizeServerUrl } from '../../src/utils/qrParser';
 
 export default function LiveSessionScreen() {
@@ -38,6 +41,10 @@ export default function LiveSessionScreen() {
   const [aiTarget, setAiTarget] = useState<AiExplainRequestTarget | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
+  const [digestVisible, setDigestVisible] = useState(false);
+  const [digestLoading, setDigestLoading] = useState(false);
+  const [digestData, setDigestData] = useState<KhutbahDigest | null>(null);
+  const [digestError, setDigestError] = useState('');
 
   const flatListRef = useRef<FlatList>(null);
 
@@ -86,6 +93,25 @@ export default function LiveSessionScreen() {
     setLanguage(newLang);
     updatePreferences({ language: newLang });
     changeLanguage(newLang);
+  };
+
+  const handleOpenDigest = async () => {
+    if (segments.length === 0) return;
+    setDigestVisible(true);
+    setDigestLoading(true);
+    setDigestError('');
+    try {
+      const data = await postKhutbahDigest(serverUrl, {
+        mosqueName,
+        transcripts: segments,
+        language,
+      });
+      setDigestData(data);
+    } catch {
+      setDigestError('Could not generate Khutbah digest right now.');
+    } finally {
+      setDigestLoading(false);
+    }
   };
 
   const handleSaveKhutbah = async () => {
@@ -236,6 +262,15 @@ export default function LiveSessionScreen() {
 
         <TouchableOpacity
           style={styles.iconBtn}
+          onPress={handleOpenDigest}
+          disabled={segments.length === 0}
+          accessibilityLabel="AI Khutbah Digest"
+        >
+          <Ionicons name="sparkles-outline" size={18} color={COLORS.goldLight} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.iconBtn}
           onPress={handleSaveKhutbah}
           disabled={segments.length === 0}
           accessibilityLabel="Save Khutbah offline"
@@ -333,6 +368,14 @@ export default function LiveSessionScreen() {
         serverUrl={serverUrl}
         language={language}
         onClose={() => setAiTarget(null)}
+      />
+
+      <KhutbahDigestModal
+        visible={digestVisible}
+        loading={digestLoading}
+        digest={digestData}
+        error={digestError}
+        onClose={() => setDigestVisible(false)}
       />
     </SafeAreaView>
   );

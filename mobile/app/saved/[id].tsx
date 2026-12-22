@@ -5,6 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AiExplainModal, type AiExplainRequestTarget } from '../../src/components/AiExplainModal';
 import { AudioPlayerBar } from '../../src/components/AudioPlayerBar';
+import { KhutbahDigestModal } from '../../src/components/KhutbahDigestModal';
 import { LanguageModal } from '../../src/components/LanguageModal';
 import { ReadingOptionsModal } from '../../src/components/ReadingOptionsModal';
 import { TranscriptCard } from '../../src/components/TranscriptCard';
@@ -12,6 +13,8 @@ import { getLanguageOption } from '../../src/constants/languages';
 import { COLORS } from '../../src/constants/theme';
 import { useApp } from '../../src/context/AppContext';
 import { useKhutbahAudio } from '../../src/hooks/useKhutbahAudio';
+import { postKhutbahDigest } from '../../src/services/api';
+import type { KhutbahDigest } from '../../src/types/superapp';
 import { formatSavedDate } from '../../src/utils/segmentHelpers';
 
 export default function SavedKhutbahReaderScreen() {
@@ -28,8 +31,31 @@ export default function SavedKhutbahReaderScreen() {
   const [langModalVisible, setLangModalVisible] = useState(false);
   const [readingModalVisible, setReadingModalVisible] = useState(false);
   const [aiTarget, setAiTarget] = useState<AiExplainRequestTarget | null>(null);
+  const [digestVisible, setDigestVisible] = useState(false);
+  const [digestLoading, setDigestLoading] = useState(false);
+  const [digestData, setDigestData] = useState<KhutbahDigest | null>(null);
+  const [digestError, setDigestError] = useState('');
 
   const segments = khutbah?.segments || [];
+
+  const handleOpenDigest = async () => {
+    if (!khutbah || segments.length === 0) return;
+    setDigestVisible(true);
+    setDigestLoading(true);
+    setDigestError('');
+    try {
+      const data = await postKhutbahDigest(preferences.serverUrl, {
+        mosqueName: khutbah.mosqueName,
+        transcripts: segments,
+        language,
+      });
+      setDigestData(data);
+    } catch {
+      setDigestError('Could not generate digest right now.');
+    } finally {
+      setDigestLoading(false);
+    }
+  };
   const audio = useKhutbahAudio({
     segments,
     language,
@@ -67,6 +93,10 @@ export default function SavedKhutbahReaderScreen() {
             Saved {formatSavedDate(khutbah.savedAt)}
           </Text>
         </View>
+
+        <TouchableOpacity style={styles.iconBtn} onPress={handleOpenDigest}>
+          <Ionicons name="sparkles-outline" size={18} color={COLORS.goldLight} />
+        </TouchableOpacity>
 
         <TouchableOpacity style={styles.iconBtn} onPress={() => setReadingModalVisible(true)}>
           <Text style={styles.aaText}>Aa</Text>
@@ -132,6 +162,14 @@ export default function SavedKhutbahReaderScreen() {
         serverUrl={preferences.serverUrl}
         language={language}
         onClose={() => setAiTarget(null)}
+      />
+
+      <KhutbahDigestModal
+        visible={digestVisible}
+        loading={digestLoading}
+        digest={digestData}
+        error={digestError}
+        onClose={() => setDigestVisible(false)}
       />
     </SafeAreaView>
   );

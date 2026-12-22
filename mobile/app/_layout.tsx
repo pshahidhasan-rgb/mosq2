@@ -14,6 +14,10 @@ function DeepLinkListener() {
   useEffect(() => {
     const handleIncomingUrl = (url?: string | null) => {
       if (!url) return;
+      if (url.startsWith('mishkah://paywall')) {
+        router.push('/paywall');
+        return;
+      }
       const target = parseQrTarget(url, preferences.serverUrl);
       if (!target) return;
       router.push({
@@ -48,8 +52,20 @@ export default function RootLayout() {
           }}
         >
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="session/[id]" options={{ headerShown: false }} />
-          <Stack.Screen name="saved/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="session/[id]" />
+          <Stack.Screen name="saved/[id]" />
+          <Stack.Screen name="scan" />
+          <Stack.Screen name="saved" />
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="paywall" />
+          <Stack.Screen name="library/quran" />
+          <Stack.Screen name="library/surah/[num]" />
+          <Stack.Screen name="library/hadith/[book]" />
+          <Stack.Screen name="library/book/[id]" />
+          <Stack.Screen name="tools/halal-scanner" />
+          <Stack.Screen name="tools/zakat" />
+          <Stack.Screen name="tools/hifz-coach" />
+          <Stack.Screen name="tools/personal-translator" />
         </Stack>
       </AppProvider>
     </SafeAreaProvider>

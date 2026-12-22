@@ -19,6 +19,10 @@ const { TTSService } = require('./services/ttsService');
 const { QuranAIDetector } = require('./services/quranAiDetector');
 const { ScriptureDetector } = require('./services/scriptureDetector');
 const { ScriptureCommentaryService } = require('./services/scriptureCommentaryService');
+const { LlmGateway } = require('./services/llmGateway');
+const { SubscriptionService } = require('./services/subscriptionService');
+const { IslamicLibraryService } = require('./services/islamicLibraryService');
+const { IslamicAiService } = require('./services/islamicAiService');
 const authService = require('./services/authService');
 
 const PORT = process.env.PORT || 3000;
@@ -29,7 +33,7 @@ const wss = new WebSocketServer({ server, perMessageDeflate: false });
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '8mb' }));
 app.use(express.text({ type: 'text/plain', limit: '64kb' }));
 
 // Prevent aggressive Smart TV browsers (Samsung Tizen, LG webOS) from serving stale HTML/JS/API responses
@@ -128,6 +132,10 @@ const scriptureCommentary = new ScriptureCommentaryService({
   openrouterKey,
   openrouterModel
 });
+const llmGateway = new LlmGateway();
+const subscriptionService = new SubscriptionService();
+const islamicLibrary = new IslamicLibraryService({ translationService });
+const islamicAi = new IslamicAiService({ llmGateway, islamicLibraryService: islamicLibrary });
 const sonioxService = require('./services/sonioxService');
 const latencyMetrics = require('./services/latencyMetrics');
 
@@ -1139,7 +1147,11 @@ app.get('/api/status', (req, res) => {
       scriptureDetector: scriptureDetector.getStats(),
       qafAdapterConfigured: Boolean(scriptureCommentary.qafApiKey),
       mixrouteAiConfigured: Boolean(scriptureCommentary.mixrouteKey),
-      mixrouteModel: scriptureCommentary.mixrouteKey ? scriptureCommentary.mixrouteModel : null
+      mixrouteModel: scriptureCommentary.mixrouteKey ? scriptureCommentary.mixrouteModel : null,
+      geminiDirectConfigured: Boolean(llmGateway.geminiKey),
+      geminiModel: llmGateway.geminiKey ? llmGateway.geminiModel : null,
+      libraryReady: true,
+      superAppEndpoints: true
     },
     sonioxGates: sonioxService.getStatus(),
     latency: latencyMetrics.getSummary(),
@@ -1758,6 +1770,301 @@ app.post('/api/scripture/ai-explain', async (req, res) => {
   } catch (err) {
     return res.status(500).json({ error: 'Unable to generate AI explanation right now.' });
   }
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// MISHKAH SUPER-APP ENDPOINTS (Library, AI Scholar, Debater, Halal, Paywall)
+// ═══════════════════════════════════════════════════════════════════════
+
+app.get('/api/library/catalog', (req, res) => {
+  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'en';
+  return res.json({ success: true, ...islamicLibrary.getCatalog(lang) });
+});
+
+app.get('/api/library/quran/surahs', (req, res) => {
+  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'en';
+  return res.json({ success: true, surahs: islamicLibrary.getSurahs(lang) });
+});
+
+app.get('/api/library/quran/surah/:num', async (req, res) => {
+  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'en';
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 40;
+  try {
+    const detail = await islamicLibrary.getSurahDetail(req.params.num, { lang, page, pageSize });
+    if (!detail) return res.status(404).json({ error: 'Surah not found' });
+    return res.json({ success: true, ...detail });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to load Surah' });
+  }
+});
+
+app.get('/api/library/hadith/books', (req, res) => {
+  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'en';
+  return res.json({ success: true, books: islamicLibrary.getHadithBooks(lang) });
+});
+
+app.get('/api/library/hadith/book/:bookId', (req, res) => {
+  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'en';
+  const page = Number(req.query.page) || 1;
+  const pageSize = Number(req.query.pageSize) || 20;
+  const query = typeof req.query.q === 'string' ? req.query.q : '';
+  const data = islamicLibrary.getHadithCollection(req.params.bookId, { page, pageSize, query, lang });
+  if (!data) return res.status(404).json({ error: 'Hadith collection not found' });
+  return res.json({ success: true, ...data });
+});
+
+app.get('/api/library/book/:bookId', (req, res) => {
+  const book = islamicLibrary.getCuratedBook(req.params.bookId);
+  if (!book) return res.status(404).json({ error: 'Book not found' });
+  return res.json({ success: true, book });
+});
+
+app.post('/api/library/search', async (req, res) => {
+  if (!allowScriptureRequest(req, 45)) {
+    return res.status(429).json({ error: 'Too many requests. Please slow down.' });
+  }
+  const body = req.body || {};
+  try {
+    const out = await islamicLibrary.searchLibrary({
+      query: typeof body.query === 'string' ? body.query.slice(0, 200) : '',
+      genre: typeof body.genre === 'string' ? body.genre : 'all',
+      limit: Math.min(25, Math.max(1, Number(body.limit) || 15))
+    });
+    return res.json({ success: true, ...out });
+  } catch (err) {
+    return res.status(500).json({ error: 'Library search failed' });
+  }
+});
+
+// Subscriptions, Quotas & Halal Native Ads
+app.get('/api/mobile/entitlement', (req, res) => {
+  const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId : 'anonymous';
+  return res.json({ success: true, entitlement: subscriptionService.getEntitlement(deviceId) });
+});
+
+app.post('/api/mobile/subscription/activate', (req, res) => {
+  const body = req.body || {};
+  const deviceId = typeof body.deviceId === 'string' ? body.deviceId : 'anonymous';
+  const plan = typeof body.plan === 'string' ? body.plan : 'annual';
+  const entitlement = subscriptionService.activatePlan(deviceId, { plan, receiptToken: body.receiptToken });
+  return res.json({ success: true, entitlement });
+});
+
+app.post('/api/mobile/subscription/downgrade', (req, res) => {
+  const body = req.body || {};
+  const deviceId = typeof body.deviceId === 'string' ? body.deviceId : 'anonymous';
+  const entitlement = subscriptionService.downgradeToFree(deviceId);
+  return res.json({ success: true, entitlement });
+});
+
+app.get('/api/mobile/halal-ads', (req, res) => {
+  const placement = typeof req.query.placement === 'string' ? req.query.placement : 'library';
+  return res.json({ success: true, ads: subscriptionService.getHalalNativeAds(placement) });
+});
+
+// AI Scholar Companion ("AI Mufti" Research Assistant)
+app.post('/api/ai/scholar', async (req, res) => {
+  if (!allowScriptureRequest(req, 30)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+  const body = req.body || {};
+  const deviceId = typeof body.deviceId === 'string' ? body.deviceId : 'anonymous';
+  const quota = subscriptionService.consumeQuota(deviceId, 'scholar', 1);
+  if (!quota.allowed) {
+    return res.status(402).json({
+      success: false,
+      quotaExceeded: true,
+      error: quota.upgradeReason,
+      entitlement: quota.entitlement
+    });
+  }
+  try {
+    const result = await islamicAi.askScholar({
+      question: body.question,
+      history: body.history,
+      madhhab: body.madhhab || 'general',
+      language: body.language || 'en'
+    });
+    return res.json({ success: true, ...result, entitlement: quota.entitlement });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message || 'Unable to answer right now' });
+  }
+});
+
+// Non-Muslim Explore Islam, Religious Debater & Dawah Practice Simulator
+app.post('/api/ai/debater', async (req, res) => {
+  if (!allowScriptureRequest(req, 30)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+  const body = req.body || {};
+  const deviceId = typeof body.deviceId === 'string' ? body.deviceId : 'anonymous';
+  const mode = typeof body.mode === 'string' ? body.mode : 'seeker';
+  const currentEnt = subscriptionService.getEntitlement(deviceId);
+  if (mode === 'dawah_practice' && !currentEnt.isPro) {
+    return res.status(402).json({
+      success: false,
+      proRequired: true,
+      error: 'The Dawah Practice Simulator is part of Mishkah Pro. Switch to Pro to practice realistic roleplay with live coaching.',
+      entitlement: currentEnt
+    });
+  }
+  const quota = subscriptionService.consumeQuota(deviceId, 'debater', 1);
+  if (!quota.allowed) {
+    return res.status(402).json({
+      success: false,
+      quotaExceeded: true,
+      error: quota.upgradeReason,
+      entitlement: quota.entitlement
+    });
+  }
+  try {
+    const result = await islamicAi.askDebater({
+      message: body.message,
+      history: body.history,
+      mode,
+      worldview: body.worldview || 'agnostic',
+      topic: body.topic || '',
+      language: body.language || 'en'
+    });
+    return res.json({ success: true, ...result, entitlement: quota.entitlement });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message || 'Unable to respond right now' });
+  }
+});
+
+// AI Halal Camera Ingredient Label, Barcode & E-Number Scanner
+app.post('/api/ai/halal-scan', async (req, res) => {
+  if (!allowScriptureRequest(req, 30)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+  const body = req.body || {};
+  const deviceId = typeof body.deviceId === 'string' ? body.deviceId : 'anonymous';
+  const quota = subscriptionService.consumeQuota(deviceId, 'halalScan', 1);
+  if (!quota.allowed) {
+    return res.status(402).json({
+      success: false,
+      quotaExceeded: true,
+      error: quota.upgradeReason,
+      entitlement: quota.entitlement
+    });
+  }
+  try {
+    const result = await islamicAi.analyzeHalal({
+      imageBase64: typeof body.imageBase64 === 'string' ? body.imageBase64 : '',
+      mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'image/jpeg',
+      ingredientsText: typeof body.ingredientsText === 'string' ? body.ingredientsText.slice(0, 3000) : '',
+      barcode: typeof body.barcode === 'string' ? body.barcode.trim() : '',
+      madhhab: body.madhhab || 'general',
+      language: body.language || 'en'
+    });
+    return res.json({ success: true, ...result, entitlement: quota.entitlement });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Halal analysis failed' });
+  }
+});
+
+// AI Friday Khutbah Digest, Action Plan & Family Quiz
+app.post('/api/ai/khutbah-digest', async (req, res) => {
+  if (!allowScriptureRequest(req, 20)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+  const body = req.body || {};
+  try {
+    const digest = await islamicAi.generateKhutbahDigest({
+      mosqueName: typeof body.mosqueName === 'string' ? body.mosqueName.slice(0, 120) : 'Friday Khutbah',
+      transcripts: Array.isArray(body.transcripts) ? body.transcripts.slice(0, 120) : [],
+      language: body.language || 'en'
+    });
+    return res.json({ success: true, digest });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message || 'Unable to generate digest' });
+  }
+});
+
+// "Tarjam Anywhere" Personal Phone-Mic Translation Clip Endpoint (metered minutes)
+app.post('/api/mobile/transcribe-clip', async (req, res) => {
+  if (!allowScriptureRequest(req, 40)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+  const body = req.body || {};
+  const deviceId = typeof body.deviceId === 'string' ? body.deviceId : 'anonymous';
+  const targetLang = typeof body.targetLang === 'string' && body.targetLang.trim() ? body.targetLang.trim() : 'en';
+  const sourceLang = typeof body.sourceLang === 'string' && body.sourceLang.trim() ? body.sourceLang.trim() : 'auto';
+  const durationMinutes = Math.min(2, Math.max(0.05, Number(body.durationMinutes) || 0.12));
+
+  const quota = subscriptionService.consumeQuota(deviceId, 'personalMinutes', durationMinutes);
+  if (!quota.allowed) {
+    return res.status(402).json({
+      success: false,
+      quotaExceeded: true,
+      error: quota.upgradeReason,
+      entitlement: quota.entitlement
+    });
+  }
+
+  let transcript = typeof body.textOverride === 'string' ? body.textOverride.trim() : '';
+  let sttProvider = 'text-input';
+
+  if (!transcript && body.audioBase64) {
+    const sttRes = await llmGateway.transcribeAudio({
+      audioBase64: body.audioBase64,
+      mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'audio/m4a',
+      sourceLang
+    });
+    if (sttRes && sttRes.transcript) {
+      transcript = sttRes.transcript;
+      sttProvider = sttRes.provider;
+    } else {
+      return res.json({
+        success: true,
+        transcript: '',
+        translation: '',
+        reference: null,
+        requiresGeminiKey: !llmGateway.geminiKey && !llmGateway.deepgramKey,
+        sttProvider: 'unavailable',
+        entitlement: quota.entitlement
+      });
+    }
+  }
+
+  if (!transcript) {
+    return res.json({
+      success: true,
+      transcript: '',
+      translation: '',
+      reference: null,
+      sttProvider,
+      entitlement: quota.entitlement
+    });
+  }
+
+  let translation = transcript;
+  if (targetLang !== sourceLang && translationService && typeof translationService.translate === 'function') {
+    try {
+      const tr = await translationService.translate(transcript, targetLang);
+      if (tr && !tr.startsWith(`[${targetLang.toUpperCase()}]`)) {
+        translation = tr.trim();
+      }
+    } catch (_) {}
+  }
+
+  let reference = null;
+  try {
+    reference = await scriptureDetector.detect({
+      arabicText: /[\u0600-\u06FF]/.test(transcript) ? transcript : '',
+      englishText: targetLang === 'en' ? translation : transcript
+    });
+  } catch (_) {}
+
+  return res.json({
+    success: true,
+    transcript,
+    translation,
+    reference,
+    sttProvider,
+    entitlement: quota.entitlement
+  });
 });
 
 // WebSocket Connection Handler
