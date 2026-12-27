@@ -48,7 +48,7 @@ export async function requestAndSchedulePrayerAlerts(
     }
 
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('mishkah-prayer', {
+      await Notifications.setNotificationChannelAsync('noorpath-prayer', {
         name: 'Prayer Times & Adhan Alerts',
         importance: Notifications.AndroidImportance.HIGH,
         sound: 'default',
@@ -74,7 +74,7 @@ export async function requestAndSchedulePrayerAlerts(
             trigger: {
               type: Notifications.SchedulableTriggerInputTypes.DATE,
               date: prayerDate,
-              channelId: Platform.OS === 'android' ? 'mishkah-prayer' : undefined,
+              channelId: Platform.OS === 'android' ? 'noorpath-prayer' : undefined,
             },
           });
           count += 1;
@@ -91,7 +91,7 @@ export async function requestAndSchedulePrayerAlerts(
               trigger: {
                 type: Notifications.SchedulableTriggerInputTypes.DATE,
                 date: warnDate,
-                channelId: Platform.OS === 'android' ? 'mishkah-prayer' : undefined,
+                channelId: Platform.OS === 'android' ? 'noorpath-prayer' : undefined,
               },
             });
             count += 1;

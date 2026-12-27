@@ -1,5 +1,5 @@
 /**
- * Localized Scripture Naming & Formatting across all 11 Mishkah AI Languages:
+ * Localized Scripture Naming & Formatting across all 11 NoorPath Languages:
  *   en, ar, ur, bn, tr, uz, fr, zh, zh-TW, id, so
  *
  * Provides localized Surah names (all 114), all 6 Kutub al-Sittah Hadith book names,

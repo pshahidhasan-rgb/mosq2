@@ -234,7 +234,7 @@ async function run() {
   assert(!displayHtml.includes('-webkit-box'), 'display.html must NOT use legacy -webkit-box on feed/columns (causes Samsung Tizen paragraph overlap)');
   assert(displayHtml.includes('.feed-container {\n      display: block;'), 'display.html must use pure display: block on .feed-container to prevent vertical text overlap');
   assert(displayHtml.includes('src="display.js?v='), 'display.html must cache-bust display.js for Smart TV browsers');
-  assert(displayHtml.includes('.qr-brand') && displayHtml.includes('class="qr-brand">Mishkah AI'), 'display.html must center Mishkah AI with .qr-brand for Smart TV alignment');
+  assert(displayHtml.includes('.qr-brand') && displayHtml.includes('class="qr-brand">NoorPath'), 'display.html must center NoorPath with .qr-brand for Smart TV alignment');
   assert(displayHtml.includes('line-height: 72px;') && displayHtml.includes('right: 28%;'), 'display.html must use flexbox-independent 3-zone #topbar layout for Smart TVs');
   const enCfgCheck = sonioxService.buildConfig('en', 'test-demo-context');
   assert(enCfgCheck.context.terms.includes('مالك يوم الدين') && enCfgCheck.context.terms.includes('إياك نعبد وإياك نستعين'), 'Soniox context must include Surah Al-Fatihah terms');

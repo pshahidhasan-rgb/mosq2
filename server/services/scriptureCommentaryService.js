@@ -136,7 +136,7 @@ class ScriptureCommentaryService {
     ]));
 
     this.geminiKey = cleanKey(process.env.GEMINI_API_KEY);
-    this.geminiModel = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+    this.geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
     this.groqKey = cleanKey(process.env.GROQ_API_KEY);
     this.groqModel = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
     this.openaiKey = cleanKey(process.env.OPENAI_API_KEY);
@@ -431,7 +431,13 @@ class ScriptureCommentaryService {
     // -> MixRoute (fallback — zero-markup, gemini-3.5-flash-lite + Flash fallbacks)
     // -> Groq -> OpenAI -> OpenRouter
     if (this.geminiKey) {
-      const geminiModels = Array.from(new Set([this.geminiModel, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+      const geminiModels = Array.from(new Set([
+        this.geminiModel,
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        'gemini-flash-lite-latest',
+        'gemini-3.8-flash'
+      ]));
       for (const model of geminiModels) {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`;
         const data = await fetchJsonTimeout(url, {
@@ -522,8 +528,8 @@ class ScriptureCommentaryService {
         headers: {
           'Authorization': `Bearer ${this.openrouterKey}`,
           'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://mishkah.ai',
-          'X-Title': 'Mishkah AI Mosque Companion'
+          'HTTP-Referer': 'https://noorpath.ai',
+          'X-Title': 'NoorPath Mosque Companion'
         },
         body: JSON.stringify({
           model: this.openrouterModel,

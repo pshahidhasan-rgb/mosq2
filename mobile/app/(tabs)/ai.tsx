@@ -78,7 +78,7 @@ export default function AiGuideScreen() {
       id: 'welcome_scholar',
       role: 'assistant',
       content:
-        'Assalamu Alaikum! I am your Mishkah AI Scholar Companion — grounded in the Qur’an, Sahihayn, Kutub al-Sittah, and classical books. Ask about worship, Fiqh differences across Madhhabs, or everyday Islamic guidance.',
+        'Assalamu Alaikum! I am your NoorPath AI Scholar Companion — grounded in the Qur’an, Sahihayn, Kutub al-Sittah, and classical books. Ask about worship, Fiqh differences across Madhhabs, or everyday Islamic guidance.',
       disclaimer:
         'Educational research assistant — consult a qualified local Imam or Mufti for binding personal fatwas.',
     },
@@ -228,7 +228,7 @@ export default function AiGuideScreen() {
         {/* Top Switch Header */}
         <View style={styles.header}>
           <View style={styles.headerTop}>
-            <Text style={styles.title}>Mishkah AI Guide</Text>
+            <Text style={styles.title}>NoorPath AI Guide</Text>
             <View style={[styles.quotaBadge, entitlement.isPro && styles.quotaPro]}>
               <Text style={[styles.quotaText, entitlement.isPro && { color: COLORS.emeraldLight }]}>
                 {quotaLabel}

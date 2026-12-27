@@ -1,7 +1,7 @@
 /**
  * Real-Time Studio Neural Text-to-Speech (TTS) Service
  *
- * 3-Tier Bulletproof MP3 Cascade (All 11 Mishkah Languages — $0 Primary):
+ * 3-Tier Bulletproof MP3 Cascade (All 11 NoorPath Languages — $0 Primary):
  *  Tier 1 (Primary):  Microsoft Edge Studio Neural Voices (msedge-tts v2, $0, zero API key)
  *                     Native human male/female neural voices for ALL 11 languages including
  *                     Urdu (ur-PK-AsadNeural), Bengali (bn-BD-PradeepNeural), Uzbek (uz-UZ-SardorNeural),
@@ -23,7 +23,7 @@ try {
   OUTPUT_FORMAT = edgeMod.OUTPUT_FORMAT;
 } catch (_) {}
 
-// Primary + backup Microsoft Neural studio voices for ALL 11 Mishkah languages
+// Primary + backup Microsoft Neural studio voices for ALL 11 NoorPath languages
 const EDGE_VOICE_MAP = {
   en: ['en-US-AndrewMultilingualNeural', 'en-US-BrianNeural'],
   ar: ['ar-SA-HamedNeural', 'ar-EG-ShakirNeural'],

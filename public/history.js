@@ -1,4 +1,4 @@
-// MosqAI - Khutbah Archives Logic
+// NoorPath - Khutbah Archives Logic
 const historyContainer = document.getElementById('history-container');
 
 async function loadHistory() {

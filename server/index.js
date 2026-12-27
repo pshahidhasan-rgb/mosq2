@@ -1,5 +1,5 @@
 /**
- * Mishkah AI - Live Khutbah Translation, TV Display, and Earbuds System
+ * NoorPath - Live Khutbah Translation, TV Display, and Earbuds System
  * Core Server & WebSocket Engine
  */
 
@@ -80,11 +80,11 @@ app.get('/.well-known/apple-app-site-association', (req, res) => {
     applinks: {
       details: [
         {
-          appIDs: [`${teamId}.ai.mishkah.mobile`],
+          appIDs: [`${teamId}.ai.noorpath.mobile`],
           components: [
-            { '/': '/join.html', comment: 'Mishkah Mosque QR Join' },
-            { '/': '/join', comment: 'Mishkah Clean QR Join' },
-            { '/': '/s/*', comment: 'Mishkah Short Join' }
+            { '/': '/join.html', comment: 'NoorPath Mosque QR Join' },
+            { '/': '/join', comment: 'NoorPath Clean QR Join' },
+            { '/': '/s/*', comment: 'NoorPath Short Join' }
           ]
         }
       ]
@@ -105,7 +105,7 @@ app.get('/.well-known/assetlinks.json', (req, res) => {
       relation: ['delegate_permission/common.handle_all_urls'],
       target: {
         namespace: 'android_app',
-        package_name: 'ai.mishkah.mobile',
+        package_name: 'ai.noorpath.mobile',
         sha256_cert_fingerprints: fingerprints
       }
     }
@@ -141,7 +141,7 @@ const latencyMetrics = require('./services/latencyMetrics');
 
 // Active session tracking for STT distribution (never pre-seeded with demo/phantom sessions)
 let activeLiveSessionId = null;
-console.log('[Mishkah AI] Ready — zero default sessions auto-created (admin creates sessions explicitly).');
+console.log('[NoorPath] Ready — zero default sessions auto-created (admin creates sessions explicitly).');
 
 // Initialize STT engine (Deepgram Nova-3 / Gladia / Simulator) only when Soniox is not active
 if (!sonioxService.isConfigured()) {
@@ -1773,7 +1773,7 @@ app.post('/api/scripture/ai-explain', async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════
-// MISHKAH SUPER-APP ENDPOINTS (Library, AI Scholar, Debater, Halal, Paywall)
+// NOORPATH SUPER-APP ENDPOINTS (Library, AI Scholar, Debater, Halal, Paywall)
 // ═══════════════════════════════════════════════════════════════════════
 
 app.get('/api/library/catalog', (req, res) => {
@@ -1905,7 +1905,7 @@ app.post('/api/ai/debater', async (req, res) => {
     return res.status(402).json({
       success: false,
       proRequired: true,
-      error: 'The Dawah Practice Simulator is part of Mishkah Pro. Switch to Pro to practice realistic roleplay with live coaching.',
+      error: 'The Dawah Practice Simulator is part of NoorPath Pro. Switch to Pro to practice realistic roleplay with live coaching.',
       entitlement: currentEnt
     });
   }
@@ -2393,7 +2393,7 @@ wss.on('connection', (ws, req) => {
 if (!process.env.VERCEL) {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`====================================================`);
-    console.log(` Mishkah AI Live Khutbah Translation Platform is LIVE `);
+    console.log(` NoorPath Live Khutbah Translation Platform is LIVE `);
     console.log(` Port: http://0.0.0.0:${PORT}                         `);
     console.log(` Admin Control Panel: http://localhost:${PORT}/admin.html`);
     console.log(` Live TV Display:     http://localhost:${PORT}/display.html`);

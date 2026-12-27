@@ -1,4 +1,4 @@
-// MosqAI - Multi-Mosque Management & Pulpit Console Script
+// NoorPath - Multi-Mosque Management & Pulpit Console Script
 const urlParams = new URLSearchParams(window.location.search);
 let currentSessionId = urlParams.get('session') || null;
 
@@ -786,7 +786,7 @@ function setupViewRouting() {
     if (viewSessionConsole) viewSessionConsole.style.display = 'none';
     if (btnNavSessions) btnNavSessions.style.display = 'none';
     updateHeaderShareButton();
-    mosqueTitle.textContent = 'Mishkah AI — Mosque Sessions';
+    mosqueTitle.textContent = 'NoorPath — Mosque Sessions';
     mosqueSubtitle.textContent = 'Multi-Mosque Live Khutbah Manager';
     loadAllSessionsList();
   } else if (currentSessionId) {
@@ -1209,7 +1209,7 @@ if (btnCopyShareBundle) {
     const url = shareLinkDisplay ? shareLinkDisplay.textContent.trim() : '';
     const sub = shareModalMosqueSub ? shareModalMosqueSub.textContent.trim() : 'Mosque Session';
     if (!url || !lastSavedSharePassword) return;
-    const bundle = `Mishkah AI — Shared Mosque Console\nSession: ${sub}\nConsole Link: ${url}\nPassword: ${lastSavedSharePassword}`;
+    const bundle = `NoorPath — Shared Mosque Console\nSession: ${sub}\nConsole Link: ${url}\nPassword: ${lastSavedSharePassword}`;
     navigator.clipboard.writeText(bundle).then(() => {
       btnCopyShareBundle.textContent = '✅ Copied Both!';
       setTimeout(() => { btnCopyShareBundle.textContent = '📋 Copy Link + Password'; }, 2200);
@@ -1805,11 +1805,12 @@ let micLowSignalStreak = 0;
 
 if (chkMicDsp) {
   try {
-    chkMicDsp.checked = localStorage.getItem('mishkah_mic_dsp') === 'true';
+    const savedMicDsp = localStorage.getItem('noorpath_mic_dsp');
+    chkMicDsp.checked = (savedMicDsp !== null ? savedMicDsp : localStorage.getItem('mishkah_mic_dsp')) === 'true';
   } catch (_) {}
   chkMicDsp.addEventListener('change', () => {
     try {
-      localStorage.setItem('mishkah_mic_dsp', chkMicDsp.checked ? 'true' : 'false');
+      localStorage.setItem('noorpath_mic_dsp', chkMicDsp.checked ? 'true' : 'false');
     } catch (_) {}
     if (micActive) {
       stopMicrophone();

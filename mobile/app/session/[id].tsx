@@ -50,9 +50,9 @@ export default function LiveSessionScreen() {
 
   useEffect(() => {
     if (!preferences.keepAwake) return;
-    activateKeepAwakeAsync('mishkah-live').catch(() => {});
+    activateKeepAwakeAsync('noorpath-live').catch(() => {});
     return () => {
-      deactivateKeepAwake('mishkah-live').catch(() => {});
+      deactivateKeepAwake('noorpath-live').catch(() => {});
     };
   }, [preferences.keepAwake]);
 

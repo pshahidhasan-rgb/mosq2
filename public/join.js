@@ -1,4 +1,4 @@
-// MosqAI — Attendee Mobile App
+// NoorPath — Attendee Mobile App
 // Continuous manuscript view · persistent history · first-sentence-reliable audio
 'use strict';
 
@@ -1325,7 +1325,7 @@ function startBluetoothKeepAlive() {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: 'Live Khutbah Translation',
-        artist: 'Mishkah AI',
+        artist: 'NoorPath',
         album: 'Live Mosque Translation'
       });
       navigator.mediaSession.playbackState = 'playing';

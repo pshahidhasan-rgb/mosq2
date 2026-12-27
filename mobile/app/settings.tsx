@@ -134,7 +134,7 @@ export default function SettingsScreen() {
         </View>
 
         {/* Server Endpoint */}
-        <Text style={styles.sectionLabel}>Mishkah Server Endpoint</Text>
+        <Text style={styles.sectionLabel}>NoorPath Server Endpoint</Text>
         <View style={styles.serverCard}>
           <TextInput
             style={styles.serverInput}

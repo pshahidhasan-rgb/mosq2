@@ -41,7 +41,7 @@ export default function MoreScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.proTitle}>
-              {entitlement.isPro ? 'Mishkah Pro Active' : 'Upgrade to Mishkah Pro'}
+              {entitlement.isPro ? 'NoorPath Pro Active' : 'Upgrade to NoorPath Pro'}
             </Text>
             <Text style={styles.proSub}>
               {entitlement.isPro

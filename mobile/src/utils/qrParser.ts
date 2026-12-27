@@ -16,8 +16,8 @@ export function normalizeServerUrl(url?: string | null): string {
  *  - https://187.52.124.4.sslip.io/join.html?session=mnn-lvdwj1&lang=en
  *  - https://187.52.124.4.sslip.io/join?session=mnn-lvdwj1
  *  - https://187.52.124.4.sslip.io/s/mnn-lvdwj1
- *  - mishkah://join?session=mnn-lvdwj1&lang=ar&host=https://187.52.124.4.sslip.io
- *  - mishkah://session/mnn-lvdwj1
+ *  - noorpath://join?session=mnn-lvdwj1&lang=ar&host=https://187.52.124.4.sslip.io
+ *  - noorpath://session/mnn-lvdwj1
  *  - Raw session IDs like "mnn-lvdwj1"
  */
 export function parseQrTarget(
@@ -37,8 +37,8 @@ export function parseQrTarget(
     };
   }
 
-  // 2. mishkah:// custom scheme
-  if (/^mishkah:\/\//i.test(input)) {
+  // 2. noorpath:// (primary) or mishkah:// (legacy fallback) custom scheme
+  if (/^(?:noorpath|mishkah):\/\//i.test(input)) {
     try {
       const parsed = new URL(input);
       const hostParam = parsed.searchParams.get('host');

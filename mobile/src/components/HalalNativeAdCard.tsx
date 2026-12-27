@@ -9,12 +9,12 @@ import type { HalalNativeAd } from '../types/superapp';
 
 const DEFAULT_FALLBACK_AD: HalalNativeAd = {
   id: 'default_pro',
-  sponsor: 'Mishkah Pro',
+  sponsor: 'NoorPath Pro',
   tag: 'Sponsored • Ad-Free Upgrade',
   headline: 'Enjoy an Ad-Free Library & Unlimited AI Scholar, Debate & Voice Translation',
   body: 'Ethical, privacy-first Islamic technology — zero inappropriate ads or tracking.',
   cta: 'Go Ad-Free',
-  url: 'mishkah://paywall',
+  url: 'noorpath://paywall',
   placements: ['home', 'library', 'hadith', 'book'],
 };
 
@@ -42,7 +42,7 @@ export function HalalNativeAdCard({ placement, indexSeed = 0 }: HalalNativeAdCar
     };
   }, [entitlement.isPro, entitlement.showAds, indexSeed, placement, preferences.serverUrl]);
 
-  // Completely disappear for Mishkah Pro subscribers!
+  // Completely disappear for NoorPath Pro subscribers!
   if (entitlement.isPro || !entitlement.showAds) {
     return null;
   }

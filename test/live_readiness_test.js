@@ -1,5 +1,5 @@
 /**
- * MosqAI Live Readiness Test
+ * NoorPath Live Readiness Test
  * =========================
  * Simulates the EXACT friend-test scenario end-to-end:
  * 
@@ -79,7 +79,7 @@ async function asyncCheck(name, fn) {
 async function runLiveReadinessTests() {
   console.log('');
   console.log('╔══════════════════════════════════════════════════════════╗');
-  console.log('║  🕌 MosqAI LIVE READINESS VERIFICATION SUITE           ║');
+  console.log('║  🕌 NoorPath LIVE READINESS VERIFICATION SUITE         ║');
   console.log('║  Testing everything your friend needs for tomorrow      ║');
   console.log('╚══════════════════════════════════════════════════════════╝');
   console.log('');
@@ -91,9 +91,9 @@ async function runLiveReadinessTests() {
 
   const publicDir = path.join(__dirname, '../public');
 
-  check('index.html exists and has Mishkah AI branding', () => {
+  check('index.html exists and has NoorPath branding', () => {
     const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
-    assert(html.includes('Mishkah AI'), 'Missing Mishkah AI branding');
+    assert(html.includes('NoorPath'), 'Missing NoorPath branding');
     assert(html.includes('admin.html'), 'Missing link to admin console');
     assert(html.includes('display.html'), 'Missing link to TV display');
     assert(html.includes('join.html'), 'Missing link to join page');
@@ -651,7 +651,7 @@ async function runLiveReadinessTests() {
         res.on('data', c => data += c);
         res.on('end', () => {
           assert.strictEqual(res.statusCode, 200);
-          assert(data.includes('Mishkah AI'), 'Should contain Mishkah AI');
+          assert(data.includes('NoorPath'), 'Should contain NoorPath');
           resolve();
         });
       }).on('error', reject);

@@ -79,7 +79,7 @@ function waitForWsMessage(ws, predicate, timeoutMs = 4500) {
 
 (async () => {
   console.log('\n=== 1. Testing 11-Language Scripture Localization (Surah Name + Ayah/Range) ===');
-  assert.strictEqual(SUPPORTED_LANGS.length, 11, 'Expected 11 supported Mishkah languages');
+  assert.strictEqual(SUPPORTED_LANGS.length, 11, 'Expected 11 supported NoorPath languages');
   const qLabels = buildLocalizedReferenceLabels({ kind: 'quran', surah: 2, ayah: 286 });
   const qRangeLabels = buildLocalizedReferenceLabels({ kind: 'quran', surah: 1, ayah: 2, ayahEnd: 4 });
   const hLabels = buildLocalizedReferenceLabels({ kind: 'hadith', book: 'bukhari', number: 1, grade: 'sahih' });

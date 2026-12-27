@@ -236,7 +236,7 @@ export default function PersonalTranslatorScreen() {
             {isListening ? 'Listening Live…' : 'Translate Any Mosque or Lecture'}
           </Text>
           <Text style={styles.heroSub}>
-            Even when a mosque does not run Mishkah TV, listen directly through your phone microphone with real-time scripture detection.
+            Even when a mosque does not run NoorPath TV, listen directly through your phone microphone with real-time scripture detection.
           </Text>
           <TouchableOpacity
             style={[styles.micBtn, isListening && styles.micBtnRecording]}

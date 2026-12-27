@@ -1,5 +1,5 @@
 /**
- * MosqAI API Key Verification Script
+ * NoorPath API Key Verification Script
  * ====================================
  * Makes REAL API calls to verify each configured key is valid and working.
  * Tests: Deepgram STT, OpenRouter (Llama 3.3), DeepL, Gladia, Cartesia
@@ -38,7 +38,7 @@ function skip(name, reason) {
 async function verifyAllKeys() {
   console.log('');
   console.log('╔══════════════════════════════════════════════════════════╗');
-  console.log('║  🔑 MosqAI API KEY VERIFICATION (LIVE CALLS)           ║');
+  console.log('║  🔑 NoorPath API KEY VERIFICATION (LIVE CALLS)         ║');
   console.log('╚══════════════════════════════════════════════════════════╝');
   console.log('');
 
@@ -111,7 +111,7 @@ async function verifyAllKeys() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${KEYS.OPENROUTER_API_KEY}`,
           'HTTP-Referer': 'https://mosq.ai',
-          'X-Title': 'MosqAI API Key Test'
+          'X-Title': 'NoorPath API Key Test'
         },
         body: JSON.stringify({
           model: KEYS.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct',
@@ -157,7 +157,7 @@ async function verifyAllKeys() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${KEYS.OPENROUTER_API_KEY}`,
           'HTTP-Referer': 'https://mosq.ai',
-          'X-Title': 'MosqAI Quran Detection Test'
+          'X-Title': 'NoorPath Quran Detection Test'
         },
         body: JSON.stringify({
           model: KEYS.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct',

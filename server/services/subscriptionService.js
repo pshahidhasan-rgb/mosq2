@@ -40,7 +40,7 @@ const HALAL_NATIVE_ADS = [
     headline: '1-on-1 Live Tajweed & Hifz Classes for Kids & Adults',
     body: 'Learn with certified Ijazah teachers on your schedule. Free trial lesson included.',
     cta: 'Explore Classes',
-    url: 'https://mishkah.ai',
+    url: 'https://noorpath.ai',
     placements: ['home', 'library', 'hadith', 'book']
   },
   {
@@ -50,17 +50,17 @@ const HALAL_NATIVE_ADS = [
     headline: 'Build Your Home Islamic Library — Verified Editions',
     body: 'Authentic translations of Riyadh as-Salihin, Tafsir Ibn Kathir, and Seerah collections.',
     cta: 'Browse Books',
-    url: 'https://mishkah.ai',
+    url: 'https://noorpath.ai',
     placements: ['library', 'hadith', 'book']
   },
   {
-    id: 'ad_mishkah_pro',
-    sponsor: 'Mishkah Pro',
+    id: 'ad_noorpath_pro',
+    sponsor: 'NoorPath Pro',
     tag: 'Upgrade • Ad-Free Experience',
     headline: 'Go Ad-Free & Unlock Unlimited AI Scholar, Debate & Voice Translation',
     body: 'Support independent, privacy-first Islamic tech with zero tracking or inappropriate ads.',
     cta: 'View Pro Plans',
-    url: 'mishkah://paywall',
+    url: 'noorpath://paywall',
     placements: ['home', 'library', 'hadith', 'book', 'ai']
   },
   {
@@ -70,7 +70,7 @@ const HALAL_NATIVE_ADS = [
     headline: 'Guided Family Umrah Packages Near Masjid al-Haram',
     body: 'Trusted scholars, direct flights, and walking-distance hotels for peace of mind.',
     cta: 'Learn More',
-    url: 'https://mishkah.ai',
+    url: 'https://noorpath.ai',
     placements: ['home', 'library', 'hadith']
   }
 ];
@@ -188,8 +188,8 @@ class SubscriptionService {
         personalMinutesMonth: Math.max(0, Number((limits.personalMinutesPerMonth - (acc.monthly.personalMinutes || 0)).toFixed(2)))
       },
       plans: [
-        { id: 'monthly', name: 'Mishkah Pro Monthly', priceLabel: '$4.99 / mo', savings: null },
-        { id: 'annual', name: 'Mishkah Pro Annual', priceLabel: '$39.99 / yr', savings: 'Save 33%' },
+        { id: 'monthly', name: 'NoorPath Pro Monthly', priceLabel: '$4.99 / mo', savings: null },
+        { id: 'annual', name: 'NoorPath Pro Annual', priceLabel: '$39.99 / yr', savings: 'Save 33%' },
         { id: 'lifetime', name: 'Ummah Lifetime Supporter', priceLabel: '$79.99 once', savings: 'Best Forever' }
       ]
     };
@@ -209,7 +209,7 @@ class SubscriptionService {
       if (limits.scholarPerDay >= 0 && (acc.daily.scholar || 0) >= limits.scholarPerDay) {
         return {
           allowed: false,
-          upgradeReason: 'You reached today’s 5 free AI Scholar questions. Upgrade to Mishkah Pro for unlimited cited research.',
+          upgradeReason: 'You reached today’s 5 free AI Scholar questions. Upgrade to NoorPath Pro for unlimited cited research.',
           entitlement: this._serialize(acc)
         };
       }
@@ -218,7 +218,7 @@ class SubscriptionService {
       if (limits.debaterPerDay >= 0 && (acc.daily.debater || 0) >= limits.debaterPerDay) {
         return {
           allowed: false,
-          upgradeReason: 'You reached today’s 5 free dialogue turns. Upgrade to Mishkah Pro for unlimited debates & Dawah practice.',
+          upgradeReason: 'You reached today’s 5 free dialogue turns. Upgrade to NoorPath Pro for unlimited debates & Dawah practice.',
           entitlement: this._serialize(acc)
         };
       }
@@ -227,7 +227,7 @@ class SubscriptionService {
       if (limits.halalScanPerDay >= 0 && (acc.daily.halalScan || 0) >= limits.halalScanPerDay) {
         return {
           allowed: false,
-          upgradeReason: 'You reached today’s 3 free AI Halal scans. Upgrade to Mishkah Pro for unlimited camera label scanning.',
+          upgradeReason: 'You reached today’s 3 free AI Halal scans. Upgrade to NoorPath Pro for unlimited camera label scanning.',
           entitlement: this._serialize(acc)
         };
       }
@@ -236,7 +236,7 @@ class SubscriptionService {
       if ((acc.monthly.personalMinutes || 0) + amount > limits.personalMinutesPerMonth) {
         return {
           allowed: false,
-          upgradeReason: `Monthly personal mic translation limit reached (${limits.personalMinutesPerMonth} min). Upgrade to Mishkah Pro for 300 mins/month.`,
+          upgradeReason: `Monthly personal mic translation limit reached (${limits.personalMinutesPerMonth} min). Upgrade to NoorPath Pro for 300 mins/month.`,
           entitlement: this._serialize(acc)
         };
       }

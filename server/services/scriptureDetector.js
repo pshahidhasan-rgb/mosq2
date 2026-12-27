@@ -375,7 +375,7 @@ class ScriptureDetector {
     this.openaiKey = cleanKey(process.env.OPENAI_API_KEY);
     this.openaiModel = process.env.OPENAI_MODEL || 'gpt-4o-mini';
     this.geminiKey = cleanKey(process.env.GEMINI_API_KEY);
-    this.geminiModel = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+    this.geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
     this.qafApiKey = cleanKey(process.env.QAF_API_KEY);
     this.qafApiUrl = (process.env.QAF_API_URL || 'https://api.qaf.ai/v1/search').trim();
 
@@ -991,6 +991,32 @@ class ScriptureDetector {
   }
 
   async _callStage2Llm(prompt, signal) {
+    if (this.geminiKey) {
+      const geminiModels = Array.from(new Set([
+        this.geminiModel,
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        'gemini-flash-lite-latest'
+      ]));
+      for (const model of geminiModels) {
+        try {
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: { temperature: 0, maxOutputTokens: 150 }
+            }),
+            signal
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const raw = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+            if (raw) return raw;
+          }
+        } catch (_) {}
+      }
+    }
     if (this.mixrouteKey) {
       try {
         const res = await fetch(`${this.mixrouteBaseUrl}/chat/completions`, {
@@ -1010,24 +1036,6 @@ class ScriptureDetector {
         if (res.ok) {
           const data = await res.json();
           const raw = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-          if (raw) return raw;
-        }
-      } catch (_) {}
-    }
-    if (this.geminiKey) {
-      try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.geminiModel)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0, maxOutputTokens: 150 }
-          }),
-          signal
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const raw = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
           if (raw) return raw;
         }
       } catch (_) {}
@@ -1069,8 +1077,8 @@ class ScriptureDetector {
           headers: {
             'Authorization': `Bearer ${this.openrouterKey}`,
             'Content-Type': 'application/json',
-            'HTTP-Referer': 'https://mishkah.ai',
-            'X-Title': 'Mishkah AI Scripture Verifier'
+            'HTTP-Referer': 'https://noorpath.ai',
+            'X-Title': 'NoorPath Scripture Verifier'
           },
           body: JSON.stringify({ model: this.openrouterModel, messages: [{ role: 'user', content: prompt }], temperature: 0, max_tokens: 150 }),
           signal

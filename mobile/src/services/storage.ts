@@ -5,14 +5,14 @@ import type { RecentMosque, SavedKhutbah, UserPreferences } from '../types/sessi
 import type { Entitlement, MadhhabCode, PrayerSettings } from '../types/superapp';
 
 const KEYS = {
-  PREFS: 'mishkah_mobile_prefs_v1',
-  RECENT_MOSQUES: 'mishkah_mobile_recent_mosques_v1',
-  SAVED_KHUTBAHS: 'mishkah_mobile_saved_khutbahs_v1',
-  CLIENT_ID: 'mishkah_mobile_client_id_v1',
-  PRAYER_SETTINGS: 'mishkah_mobile_prayer_settings_v1',
-  MADHHAB: 'mishkah_mobile_madhhab_v1',
-  ENTITLEMENT: 'mishkah_mobile_entitlement_v1',
-  HIFZ_PROGRESS: 'mishkah_mobile_hifz_v1',
+  PREFS: 'noorpath_mobile_prefs_v1',
+  RECENT_MOSQUES: 'noorpath_mobile_recent_mosques_v1',
+  SAVED_KHUTBAHS: 'noorpath_mobile_saved_khutbahs_v1',
+  CLIENT_ID: 'noorpath_mobile_client_id_v1',
+  PRAYER_SETTINGS: 'noorpath_mobile_prayer_settings_v1',
+  MADHHAB: 'noorpath_mobile_madhhab_v1',
+  ENTITLEMENT: 'noorpath_mobile_entitlement_v1',
+  HIFZ_PROGRESS: 'noorpath_mobile_hifz_v1',
 } as const;
 
 export const DEFAULT_PREFERENCES: UserPreferences = {

@@ -1,5 +1,5 @@
 /**
- * Mishkah AI Super-App Intelligence Service
+ * NoorPath Super-App Intelligence Service
  *
  * Powers 4 flagship value-added AI capabilities (Gemini Direct primary -> MixRoute fallback):
  *  1. askScholar()        — Citation-locked "AI Mufti" Research Companion (Madhhab-aware + Imam escalation)
@@ -130,7 +130,7 @@ class IslamicAiService {
       : 'No exact local keyword match retrieved — cite only universally established Quran Surah/Ayahs or Sahih Bukhari/Muslim principles without inventing unverified Hadith numbers.';
 
     const systemPrompt = [
-      'You are the Mishkah AI Scholar Companion — a humble, well-grounded Islamic research assistant (NOT a human Mufti issuing binding personal fatwas).',
+      'You are the NoorPath AI Scholar Companion — a humble, well-grounded Islamic research assistant (NOT a human Mufti issuing binding personal fatwas).',
       `Respond strictly in ${langName}.`,
       `Preferred jurisprudence lens: ${schoolLabel}.`,
       'Rules:',
@@ -216,7 +216,7 @@ class IslamicAiService {
     }
 
     const systemPrompt = [
-      'You are Mishkah Explore & Dialogue AI — an intellectually rigorous, courteous specialist in Islamic theology, philosophy, and comparative religion.',
+      'You are NoorPath Explore & Dialogue AI — an intellectually rigorous, courteous specialist in Islamic theology, philosophy, and comparative religion.',
       `Respond in ${langName}.`,
       topic ? `Focus topic: ${topic}` : '',
       modeInstructions,

@@ -1,4 +1,4 @@
-// MosqAI - Live TV Display Engine (Strict ES5 Compatible for Smart TVs)
+// NoorPath - Live TV Display Engine (Strict ES5 Compatible for Smart TVs)
 // Supports Samsung Tizen, LG webOS, Android TV, and Legacy TV WebViews
 
 (function () {
@@ -269,7 +269,7 @@
     tvTextAlign = urlAlign;
   } else {
     try {
-      var savedAlign = localStorage.getItem('mishkah_tv_text_align') || localStorage.getItem('mosq_tv_text_align');
+      var savedAlign = localStorage.getItem('noorpath_tv_text_align') || localStorage.getItem('mishkah_tv_text_align') || localStorage.getItem('mosq_tv_text_align');
       if (savedAlign === 'left' || savedAlign === 'center' || savedAlign === 'right') {
         tvTextAlign = savedAlign;
       }
@@ -610,7 +610,7 @@
     applyStageLayoutStyles();
     updateAutoLayoutScale();
     try {
-      localStorage.setItem('mishkah_tv_text_align', tvTextAlign);
+      localStorage.setItem('noorpath_tv_text_align', tvTextAlign);
     } catch (_) {}
   }
 
@@ -634,7 +634,7 @@
       scrollFeedsToBottom();
     }
     try {
-      localStorage.setItem('mishkah_tv_screen_mode', screenMode);
+      localStorage.setItem('noorpath_tv_screen_mode', screenMode);
     } catch (_) {}
   }
 

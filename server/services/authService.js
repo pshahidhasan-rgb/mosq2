@@ -1,5 +1,5 @@
 /**
- * Mishkah AI — Cryptographic Authentication & Scoped Session/Trial Token Service
+ * NoorPath — Cryptographic Authentication & Scoped Session/Trial Token Service
  * Uses HMAC-SHA256 signed tokens with constant-time verification (zero external deps).
  *
  * Roles:
@@ -24,6 +24,7 @@ function getSigningSecret() {
   if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.trim().length >= 16) {
     return process.env.AUTH_SECRET.trim();
   }
+  // Keep legacy salt string unchanged so existing Imam sessions remain valid on deploy
   return crypto
     .createHash('sha256')
     .update(`mishkah-ai-auth-secret-v1:${getAdminPin()}`)

@@ -41,7 +41,7 @@ export default function ScanQrScreen() {
   const navigateFromCode = (rawData: string) => {
     const parsed = parseQrTarget(rawData, preferences.serverUrl);
     if (!parsed) {
-      setScanError('Unrecognized QR code. Please scan a Mishkah mosque QR code.');
+      setScanError('Unrecognized QR code. Please scan a NoorPath mosque QR code.');
       setTimeout(() => {
         scanLockRef.current = false;
       }, 1500);
@@ -73,7 +73,7 @@ export default function ScanQrScreen() {
     setScanError('');
     const parsed = parseQrTarget(manualValue, preferences.serverUrl);
     if (!parsed) {
-      setScanError('Enter a valid Mosque ID or Mishkah join URL.');
+      setScanError('Enter a valid Mosque ID or NoorPath join URL.');
       return;
     }
     setManualValue('');
@@ -114,7 +114,7 @@ export default function ScanQrScreen() {
           <Ionicons name="camera-outline" size={44} color={COLORS.emeraldLight} />
           <Text style={styles.permTitle}>Camera Access Needed</Text>
           <Text style={styles.permBody}>
-            Allow camera access so Mishkah AI can scan mosque QR codes instantly inside the app.
+            Allow camera access so NoorPath can scan mosque QR codes instantly inside the app.
           </Text>
           <TouchableOpacity style={styles.permBtn} onPress={requestPermission}>
             <Text style={styles.permBtnText}>Allow Camera</Text>

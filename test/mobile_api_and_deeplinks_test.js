@@ -99,7 +99,7 @@ async function run() {
     const assetRes = await fetchJson(`http://localhost:${TEST_PORT}/.well-known/assetlinks.json`);
     assert.strictEqual(assetRes.status, 200);
     assert(Array.isArray(assetRes.data), 'assetlinks.json must return JSON array');
-    assert.strictEqual(assetRes.data[0].target.package_name, 'ai.mishkah.mobile');
+    assert.strictEqual(assetRes.data[0].target.package_name, 'ai.noorpath.mobile');
     console.log('  PASS: GET /.well-known/assetlinks.json valid');
 
     // 4. Create one permanent mosque session + one share password + one temporary trial session

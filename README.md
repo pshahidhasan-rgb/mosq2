@@ -1,4 +1,4 @@
-# Mishkah AI (MosqAI) v2.0
+# NoorPath v2.0
 
 > **Real-Time Khutbah Translation, Smart TV Dual-Engine Display, and Zero-Cost Low-Latency Audio Streaming**
 
@@ -6,7 +6,7 @@
 
 ## 🌟 Overview
 
-Mishkah AI (MosqAI) is an open, high-performance platform engineered for mosques and Islamic centers to broadcast live khutbahs, sermons, and lectures with real-time translation across 10+ languages simultaneously.
+NoorPath is an open, high-performance platform engineered for mosques and Islamic centers to broadcast live khutbahs, sermons, and lectures with real-time translation across 10+ languages simultaneously.
 
 ### Key Capabilities in v2.0:
 1. **Smart TV Zero-Config Auto-Discovery:**
@@ -88,4 +88,4 @@ node test/autonomous_e2e_test.js
 ---
 
 ## 📄 License
-MIT License. Created for the global Muslim community by Mishkah AI.
+MIT License. Created for the global Muslim community by NoorPath.

@@ -1,5 +1,5 @@
 /**
- * MosqAI Autonomous End-to-End Test Suite
+ * NoorPath Autonomous End-to-End Test Suite
  * Automatically verifies:
  * 1. Server initialization & WebSocket room coordination
  * 2. Multi-client roles (Admin, TV Display, Mobile Attendee)
@@ -27,7 +27,7 @@ const TEST_PORT = 3899;
 
 async function runAutonomousTests() {
   console.log('========================================================');
-  console.log('🚀 STARTING MOSQAI AUTONOMOUS PIPELINE VERIFICATION');
+  console.log('🚀 STARTING NOORPATH AUTONOMOUS PIPELINE VERIFICATION');
   console.log('========================================================');
 
   // --- TEST SUITE 1: Quran Normalization & Ayah Detection ---

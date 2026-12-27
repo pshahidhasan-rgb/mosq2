@@ -72,16 +72,17 @@ assert.deepEqual(p3, {
   serverBaseUrl: 'https://187.52.124.4.sslip.io',
 });
 
-// 4. QR parser — mishkah:// custom scheme
-const p4 = parseQrTarget('mishkah://join?session=mnn-lvdwj1&lang=bn&host=https://custom.masjid.org');
+// 4. QR parser — noorpath:// custom scheme (and legacy mishkah:// compatibility)
+const p4 = parseQrTarget('noorpath://join?session=mnn-lvdwj1&lang=bn&host=https://custom.masjid.org');
 assert.deepEqual(p4, {
   sessionId: 'mnn-lvdwj1',
   language: 'bn',
   serverBaseUrl: 'https://custom.masjid.org',
 });
 
-// 5. QR parser — mishkah://session/<id>
-const p5 = parseQrTarget('mishkah://session/masjid-abc123');
+// 5. QR parser — noorpath://session/<id>
+const p5 = parseQrTarget('noorpath://session/masjid-abc123');
+assert.ok(parseQrTarget('mishkah://session/masjid-legacy1'), 'Legacy mishkah:// scheme should still parse');
 assert.deepEqual(p5, {
   sessionId: 'masjid-abc123',
   language: undefined,

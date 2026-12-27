@@ -1,5 +1,5 @@
 /**
- * Mishkah AI — Authentication Lock & Ephemeral "Give It a Try" Session E2E Test Suite
+ * NoorPath — Authentication Lock & Ephemeral "Give It a Try" Session E2E Test Suite
  *
  * Verifies:
  *  1. Strict auth lock: unauthenticated requests & forged tokens get 401 on all admin/session-control routes & WS

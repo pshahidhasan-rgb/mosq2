@@ -15,8 +15,8 @@ import { COLORS } from '../src/constants/theme';
 import { useApp } from '../src/context/AppContext';
 
 const PLANS = [
-  { id: 'annual', name: 'Mishkah Pro Annual', price: '$39.99 / yr', sub: 'Just $3.33/month', badge: 'BEST VALUE • SAVE 33%' },
-  { id: 'monthly', name: 'Mishkah Pro Monthly', price: '$4.99 / mo', sub: 'Cancel anytime', badge: null },
+  { id: 'annual', name: 'NoorPath Pro Annual', price: '$39.99 / yr', sub: 'Just $3.33/month', badge: 'BEST VALUE • SAVE 33%' },
+  { id: 'monthly', name: 'NoorPath Pro Monthly', price: '$4.99 / mo', sub: 'Cancel anytime', badge: null },
   { id: 'lifetime', name: 'Ummah Lifetime Supporter', price: '$79.99 once', sub: 'Includes Sadaqah Jariyah mosque funding', badge: 'ONE-TIME' },
 ];
 
@@ -41,7 +41,7 @@ export default function PaywallScreen() {
     setNotice('');
     try {
       await activatePro(planId);
-      setNotice('Mishkah Pro activated! All ads are now hidden & unlimited AI features are unlocked.');
+      setNotice('NoorPath Pro activated! All ads are now hidden & unlimited AI features are unlocked.');
     } catch {
       setNotice('Could not reach server to activate plan. Please check connection.');
     } finally {
@@ -68,7 +68,7 @@ export default function PaywallScreen() {
         <TouchableOpacity style={styles.closeBtn} onPress={() => router.back()}>
           <Ionicons name="close" size={22} color={COLORS.text} />
         </TouchableOpacity>
-        <Text style={styles.topLabel}>Mishkah Membership</Text>
+        <Text style={styles.topLabel}>NoorPath Membership</Text>
         <View style={{ width: 36 }} />
       </View>
 
@@ -81,7 +81,7 @@ export default function PaywallScreen() {
             <Ionicons name="diamond" size={28} color={COLORS.goldLight} />
           </View>
           <Text style={styles.heroTitle}>
-            {entitlement.isPro ? 'You Are on Mishkah Pro' : 'Upgrade to Mishkah Pro'}
+            {entitlement.isPro ? 'You Are on NoorPath Pro' : 'Upgrade to NoorPath Pro'}
           </Text>
           <Text style={styles.heroSub}>
             Basic Prayer Times, Qibla, Mosque QR & Qur’an stay FREE forever. Pro powers AI compute, voice translation & an ad-free sanctuary.

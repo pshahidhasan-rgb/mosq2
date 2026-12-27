@@ -93,7 +93,7 @@ export default function HomeScreen() {
     setManualError('');
     const parsed = parseQrTarget(manualInput, preferences.serverUrl);
     if (!parsed) {
-      setManualError('Enter a valid Mosque ID or Mishkah QR link.');
+      setManualError('Enter a valid Mosque ID or NoorPath QR link.');
       return;
     }
     setManualInput('');
@@ -114,7 +114,7 @@ export default function HomeScreen() {
           <View style={styles.brandLeft}>
             <Image source={require('../../assets/icon.png')} style={styles.logo} resizeMode="cover" />
             <View style={{ flexShrink: 1 }}>
-              <Text style={styles.brandTitle} numberOfLines={1}>Mishkah AI</Text>
+              <Text style={styles.brandTitle} numberOfLines={1}>NoorPath</Text>
               <Text style={styles.brandSub} numberOfLines={1}>Live Mosque Companion</Text>
             </View>
           </View>

@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Mishkah AI",
-    "slug": "mishkah-mobile",
+    "name": "NoorPath",
+    "slug": "noorpath-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "scheme": "mishkah",
+    "scheme": "noorpath",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#071510",
     "splash": {
@@ -14,7 +14,7 @@
       "backgroundColor": "#071510"
     },
     "ios": {
-      "bundleIdentifier": "ai.mishkah.mobile",
+      "bundleIdentifier": "ai.noorpath.mobile",
       "supportsTablet": true,
       "associatedDomains": [
         "applinks:187.52.124.4.sslip.io"
@@ -30,7 +30,7 @@
       }
     },
     "android": {
-      "package": "ai.mishkah.mobile",
+      "package": "ai.noorpath.mobile",
       "adaptiveIcon": {
         "backgroundColor": "#071510",
         "foregroundImage": "./assets/adaptive-icon.png"
@@ -81,14 +81,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Mishkah AI to scan mosque QR codes and Halal product labels."
+          "cameraPermission": "Allow NoorPath to scan mosque QR codes and Halal product labels."
         }
       ],
       "expo-audio",
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow Mishkah AI to calculate accurate prayer times & Qibla direction locally on your device."
+          "locationWhenInUsePermission": "Allow NoorPath to calculate accurate prayer times & Qibla direction locally on your device."
         }
       ],
       "expo-notifications",

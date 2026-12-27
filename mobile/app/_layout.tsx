@@ -14,7 +14,7 @@ function DeepLinkListener() {
   useEffect(() => {
     const handleIncomingUrl = (url?: string | null) => {
       if (!url) return;
-      if (url.startsWith('mishkah://paywall')) {
+      if (url.startsWith('noorpath://paywall') || url.startsWith('mishkah://paywall')) {
         router.push('/paywall');
         return;
       }

@@ -19,7 +19,7 @@ export function UpgradeBannerModal({ visible, message, onClose }: UpgradeBannerM
           <View style={styles.iconCircle}>
             <Ionicons name="sparkles" size={26} color={COLORS.goldLight} />
           </View>
-          <Text style={styles.title}>Upgrade to Mishkah Pro</Text>
+          <Text style={styles.title}>Upgrade to NoorPath Pro</Text>
           <Text style={styles.body}>{message}</Text>
           <TouchableOpacity
             style={styles.upgradeBtn}

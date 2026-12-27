@@ -2,7 +2,7 @@
  * Unified Multi-Provider LLM, Vision & Audio Transcription Gateway
  *
  * Strict Provider Priority Order:
- *  1. Google Gemini Direct (GEMINI_API_KEY) — gemini-2.5-flash -> gemini-2.0-flash
+ *  1. Google Gemini Direct (GEMINI_API_KEY) — gemini-3.5-flash-lite -> gemini-3.1-flash-lite -> gemini-flash-lite-latest -> gemini-3.8-flash
  *     Supports multi-turn chat, multimodal Vision OCR, and native Audio transcription.
  *  2. MixRoute Gateway (MIXROUTE_API_KEY) — gemini-3.5-flash-lite -> qwen3.6-flash -> deepseek-v4-flash
  *  3. Groq Direct (GROQ_API_KEY) — llama-3.3-70b-versatile
@@ -64,8 +64,14 @@ function extractJsonObject(rawText) {
 class LlmGateway {
   constructor() {
     this.geminiKey = cleanKey(process.env.GEMINI_API_KEY);
-    this.geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-    this.geminiModels = Array.from(new Set([this.geminiModel, 'gemini-2.0-flash']));
+    this.geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+    this.geminiModels = Array.from(new Set([
+      this.geminiModel,
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.8-flash'
+    ]));
 
     this.mixrouteKey = cleanKey(process.env.MIXROUTE_API_KEY);
     this.mixrouteBaseUrl = (process.env.MIXROUTE_BASE_URL || 'https://api.mixroute.ai/v1').replace(/\/+$/, '');
@@ -280,8 +286,8 @@ class LlmGateway {
         maxTokens,
         timeoutMs,
         extraHeaders: {
-          'HTTP-Referer': 'https://mishkah.ai',
-          'X-Title': 'Mishkah AI Super-App'
+          'HTTP-Referer': 'https://noorpath.ai',
+          'X-Title': 'NoorPath Super-App'
         }
       });
       if (res) return res;
