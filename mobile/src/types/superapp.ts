@@ -49,6 +49,36 @@ export interface EntitlementLimits {
   showAds: boolean;
 }
 
+export interface AppliedCouponSummary {
+  code: string;
+  affiliateId?: string | null;
+  affiliateName?: string;
+  discountPercent: number;
+  originalPrice?: number;
+  discountAmount?: number;
+  finalPrice?: number;
+  appliedAt?: number;
+}
+
+export interface CouponPlanPricing {
+  originalPrice: number;
+  discountPercent: number;
+  discountAmount: number;
+  finalPrice: number;
+}
+
+export interface CouponValidationResult {
+  valid: boolean;
+  code: string;
+  affiliateId?: string;
+  affiliateName?: string;
+  discountPercent?: number;
+  commissionPercent?: number;
+  pricingByPlan?: Record<string, CouponPlanPricing>;
+  selectedPlanPricing?: CouponPlanPricing;
+  error?: string | null;
+}
+
 export interface Entitlement {
   deviceId: string;
   tier: 'free' | 'pro';
@@ -56,6 +86,7 @@ export interface Entitlement {
   isPro: boolean;
   showAds: boolean;
   expiresAt: number | null;
+  appliedCoupon?: AppliedCouponSummary | null;
   limits: EntitlementLimits;
   usage: {
     scholarToday: number;

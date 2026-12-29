@@ -21,6 +21,7 @@ const { ScriptureDetector } = require('./services/scriptureDetector');
 const { ScriptureCommentaryService } = require('./services/scriptureCommentaryService');
 const { LlmGateway } = require('./services/llmGateway');
 const { SubscriptionService } = require('./services/subscriptionService');
+const { AffiliateService } = require('./services/affiliateService');
 const { IslamicLibraryService } = require('./services/islamicLibraryService');
 const { IslamicAiService } = require('./services/islamicAiService');
 const authService = require('./services/authService');
@@ -62,6 +63,11 @@ app.get(['/tv', '/display'], (req, res) => {
 // Clean mobile join route (web fallback + Universal Links / App Links entry)
 app.get('/join', (req, res) => {
   res.sendFile(path.join(__dirname, '../public/join.html'));
+});
+
+// Self-service Affiliate Partner Portal vanity route
+app.get('/affiliate', (req, res) => {
+  res.sendFile(path.join(__dirname, '../public/affiliate.html'));
 });
 
 // Short mosque join route (web fallback + Universal Links / App Links entry)
@@ -134,6 +140,7 @@ const scriptureCommentary = new ScriptureCommentaryService({
 });
 const llmGateway = new LlmGateway();
 const subscriptionService = new SubscriptionService();
+const affiliateService = new AffiliateService();
 const islamicLibrary = new IslamicLibraryService({ translationService });
 const islamicAi = new IslamicAiService({ llmGateway, islamicLibraryService: islamicLibrary });
 const sonioxService = require('./services/sonioxService');
@@ -1151,7 +1158,8 @@ app.get('/api/status', (req, res) => {
       geminiDirectConfigured: Boolean(llmGateway.geminiKey),
       geminiModel: llmGateway.geminiKey ? llmGateway.geminiModel : null,
       libraryReady: true,
-      superAppEndpoints: true
+      superAppEndpoints: true,
+      affiliateSystem: true
     },
     sonioxGates: sonioxService.getStatus(),
     latency: latencyMetrics.getSummary(),
@@ -1843,12 +1851,177 @@ app.get('/api/mobile/entitlement', (req, res) => {
   return res.json({ success: true, entitlement: subscriptionService.getEntitlement(deviceId) });
 });
 
+function requireAffiliate(req, res, next) {
+  const auth = authService.authenticateRequest(req);
+  if (!auth) {
+    return res.status(401).json({ success: false, error: 'Partner authentication required' });
+  }
+  if (auth.role !== 'affiliate') {
+    return res.status(403).json({ success: false, error: 'Affiliate partner token required' });
+  }
+  req.auth = auth;
+  next();
+}
+
+// Mobile coupon validation (10% discount default, configurable per affiliate)
+app.post('/api/mobile/coupon/validate', (req, res) => {
+  if (!allowScriptureRequest(req, 45)) {
+    return res.status(429).json({ success: false, valid: false, error: 'Too many requests. Please slow down.' });
+  }
+  const body = req.body || {};
+  const result = affiliateService.validateCoupon(body.code, body.plan || 'annual');
+  if (!result.valid) {
+    return res.status(400).json({ success: false, ...result });
+  }
+  return res.json({ success: true, ...result });
+});
+
 app.post('/api/mobile/subscription/activate', (req, res) => {
   const body = req.body || {};
   const deviceId = typeof body.deviceId === 'string' ? body.deviceId : 'anonymous';
   const plan = typeof body.plan === 'string' ? body.plan : 'annual';
-  const entitlement = subscriptionService.activatePlan(deviceId, { plan, receiptToken: body.receiptToken });
-  return res.json({ success: true, entitlement });
+  const rawCoupon = typeof body.couponCode === 'string' ? body.couponCode.trim() : '';
+
+  let appliedCoupon = null;
+  let redemption = null;
+
+  if (rawCoupon) {
+    const check = affiliateService.validateCoupon(rawCoupon, plan);
+    if (!check.valid) {
+      return res.status(400).json({
+        success: false,
+        error: check.error || 'Invalid or inactive coupon code.',
+        couponError: true
+      });
+    }
+    const recorded = affiliateService.recordRedemption({
+      code: check.code,
+      deviceId,
+      plan
+    });
+    redemption = recorded.redemption;
+    appliedCoupon = {
+      code: check.code,
+      affiliateId: check.affiliateId,
+      affiliateName: check.affiliateName,
+      discountPercent: check.discountPercent,
+      originalPrice: check.selectedPlanPricing.originalPrice,
+      discountAmount: check.selectedPlanPricing.discountAmount,
+      finalPrice: check.selectedPlanPricing.finalPrice
+    };
+  }
+
+  const entitlement = subscriptionService.activatePlan(deviceId, {
+    plan,
+    receiptToken: body.receiptToken,
+    coupon: appliedCoupon
+  });
+  return res.json({ success: true, entitlement, appliedCoupon, redemption });
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// AFFILIATE & COUPON MANAGEMENT (Master Admin + Self-Service Partner)
+// ═══════════════════════════════════════════════════════════════════════
+
+app.get('/api/admin/affiliates/dashboard', requireAdmin, (req, res) => {
+  const dashboard = affiliateService.getAdminDashboard({
+    affiliateId: typeof req.query.affiliateId === 'string' ? req.query.affiliateId : '',
+    code: typeof req.query.code === 'string' ? req.query.code : '',
+    search: typeof req.query.search === 'string' ? req.query.search : ''
+  });
+  return res.json({ success: true, ...dashboard });
+});
+
+app.post('/api/admin/affiliates', requireAdmin, (req, res) => {
+  try {
+    const affiliate = affiliateService.createAffiliate({ ...(req.body || {}), source: 'admin' });
+    return res.status(201).json({ success: true, affiliate });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message || 'Could not create affiliate' });
+  }
+});
+
+app.patch('/api/admin/affiliates/:id', requireAdmin, (req, res) => {
+  try {
+    const affiliate = affiliateService.updateAffiliate(req.params.id, req.body || {});
+    return res.json({ success: true, affiliate });
+  } catch (err) {
+    const status = err.message === 'Affiliate not found.' ? 404 : 400;
+    return res.status(status).json({ success: false, error: err.message || 'Could not update affiliate' });
+  }
+});
+
+app.delete('/api/admin/affiliates/:id', requireAdmin, (req, res) => {
+  try {
+    const deleted = affiliateService.deleteAffiliate(req.params.id);
+    return res.json({ success: true, deleted });
+  } catch (err) {
+    return res.status(404).json({ success: false, error: err.message || 'Affiliate not found' });
+  }
+});
+
+app.post('/api/admin/affiliates/:id/mark-paid', requireAdmin, (req, res) => {
+  try {
+    const out = affiliateService.markAffiliateCommissionsPaid(req.params.id, {
+      note: req.body && typeof req.body.note === 'string' ? req.body.note : ''
+    });
+    return res.json({ success: true, ...out });
+  } catch (err) {
+    return res.status(404).json({ success: false, error: err.message || 'Affiliate not found' });
+  }
+});
+
+app.get('/api/admin/affiliates/export.csv', requireAdmin, (req, res) => {
+  const csv = affiliateService.exportRedemptionsCsv({
+    affiliateId: typeof req.query.affiliateId === 'string' ? req.query.affiliateId : '',
+    code: typeof req.query.code === 'string' ? req.query.code : ''
+  });
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="noorpath-affiliate-redemptions.csv"');
+  return res.send(csv);
+});
+
+// Self-service Affiliate Partner endpoints
+app.get('/api/affiliate/check-code', (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  return res.json(affiliateService.isCodeAvailable(code));
+});
+
+app.post('/api/affiliate/signup', (req, res) => {
+  if (!allowScriptureRequest(req, 20)) {
+    return res.status(429).json({ success: false, error: 'Too many signup attempts. Please wait a moment.' });
+  }
+  try {
+    const aff = affiliateService.signupAffiliate(req.body || {});
+    const token = authService.issueAffiliateToken(aff.id);
+    const dashboard = affiliateService.getPartnerDashboard(aff.id);
+    return res.status(201).json({ success: true, token, dashboard });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message || 'Could not complete signup' });
+  }
+});
+
+app.post('/api/affiliate/login', (req, res) => {
+  if (!allowScriptureRequest(req, 30)) {
+    return res.status(429).json({ success: false, error: 'Too many login attempts. Please wait a moment.' });
+  }
+  const body = req.body || {};
+  const identifier = body.identifier || body.email || body.code || '';
+  const aff = affiliateService.authenticateAffiliate({ identifier, password: body.password });
+  if (!aff) {
+    return res.status(401).json({ success: false, error: 'Invalid email/code or password.' });
+  }
+  const token = authService.issueAffiliateToken(aff.id);
+  const dashboard = affiliateService.getPartnerDashboard(aff.id);
+  return res.json({ success: true, token, dashboard });
+});
+
+app.get('/api/affiliate/me', requireAffiliate, (req, res) => {
+  const dashboard = affiliateService.getPartnerDashboard(req.auth.affiliateId);
+  if (!dashboard) {
+    return res.status(404).json({ success: false, error: 'Partner account no longer exists.' });
+  }
+  return res.json({ success: true, dashboard });
 });
 
 app.post('/api/mobile/subscription/downgrade', (req, res) => {

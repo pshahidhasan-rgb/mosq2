@@ -246,6 +246,10 @@ function applyAuthModeUI() {
   if (btnHeaderHistory) {
     btnHeaderHistory.style.display = isAdmin ? 'inline-flex' : 'none';
   }
+  const btnNavAff = document.getElementById('btn-nav-affiliates');
+  if (btnNavAff) {
+    btnNavAff.style.display = isAdmin ? 'inline-flex' : 'none';
+  }
   updateHeaderShareButton();
   if (btnLogout) {
     if (isTrial) {
@@ -784,6 +788,8 @@ function setupViewRouting() {
     // Show Sessions Management View (Master Admin only)
     if (viewSessionsList) viewSessionsList.style.display = 'block';
     if (viewSessionConsole) viewSessionConsole.style.display = 'none';
+    const viewAff = document.getElementById('view-affiliates');
+    if (viewAff) viewAff.style.display = 'none';
     if (btnNavSessions) btnNavSessions.style.display = 'none';
     updateHeaderShareButton();
     mosqueTitle.textContent = 'NoorPath — Mosque Sessions';
@@ -793,6 +799,8 @@ function setupViewRouting() {
     // Show Console View for specific session
     if (viewSessionsList) viewSessionsList.style.display = 'none';
     if (viewSessionConsole) viewSessionConsole.style.display = 'block';
+    const viewAff = document.getElementById('view-affiliates');
+    if (viewAff) viewAff.style.display = 'none';
     if (btnNavSessions && authMode === 'admin') {
       btnNavSessions.style.display = 'inline-flex';
       btnNavSessions.onclick = () => {
@@ -803,6 +811,42 @@ function setupViewRouting() {
     initConsoleSession(currentSessionId);
   }
 }
+
+window.NoorPathAdmin = {
+  getAuthMode: () => authMode,
+  getAdminToken: () => {
+    try { return localStorage.getItem('mosq_admin_token'); } catch (_) { return null; }
+  },
+  showAffiliatesView: () => {
+    if (authMode !== 'admin') return false;
+    if (viewSessionsList) viewSessionsList.style.display = 'none';
+    if (viewSessionConsole) viewSessionConsole.style.display = 'none';
+    const viewAff = document.getElementById('view-affiliates');
+    if (viewAff) viewAff.style.display = 'block';
+    if (btnNavSessions) {
+      btnNavSessions.style.display = 'inline-flex';
+      btnNavSessions.onclick = () => window.NoorPathAdmin.showSessionsView();
+    }
+    if (btnHeaderShare) btnHeaderShare.style.display = 'none';
+    if (mosqueTitle) mosqueTitle.textContent = 'NoorPath — Affiliate Dashboard';
+    if (mosqueSubtitle) mosqueSubtitle.textContent = 'Coupons, Influencer Attribution & Commissions';
+    return true;
+  },
+  showSessionsView: () => {
+    const viewAff = document.getElementById('view-affiliates');
+    if (viewAff) viewAff.style.display = 'none';
+    if (currentSessionId) {
+      window.location.href = '/admin.html';
+      return;
+    }
+    if (viewSessionsList) viewSessionsList.style.display = 'block';
+    if (viewSessionConsole) viewSessionConsole.style.display = 'none';
+    if (btnNavSessions) btnNavSessions.style.display = 'none';
+    if (mosqueTitle) mosqueTitle.textContent = 'NoorPath — Mosque Sessions';
+    if (mosqueSubtitle) mosqueSubtitle.textContent = 'Multi-Mosque Live Khutbah Manager';
+    loadAllSessionsList();
+  }
+};
 
 // Load and Render All Mosque Sessions
 async function loadAllSessionsList() {

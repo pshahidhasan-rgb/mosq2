@@ -209,6 +209,7 @@ export async function fetchTtsAudioBuffer(
 
 import type {
   AiCitation,
+  CouponValidationResult,
   CuratedBook,
   Entitlement,
   HadithEntry,
@@ -344,15 +345,42 @@ export async function fetchEntitlement(serverUrl: string, deviceId: string): Pro
   return res.entitlement;
 }
 
+export async function validateCouponCode(
+  serverUrl: string,
+  code: string,
+  plan = 'annual'
+): Promise<CouponValidationResult> {
+  const base = normalizeServerUrl(serverUrl);
+  const res = await fetch(`${base}/api/mobile/coupon/validate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: code.trim(), plan }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.valid) {
+    return {
+      valid: false,
+      code: data.code || code.trim().toUpperCase(),
+      error: data.error || 'Invalid or inactive coupon code.',
+    };
+  }
+  return data as CouponValidationResult;
+}
+
 export async function activateSubscriptionPlan(
   serverUrl: string,
   deviceId: string,
-  plan: string
+  plan: string,
+  couponCode?: string
 ): Promise<Entitlement> {
   const base = normalizeServerUrl(serverUrl);
   const res = await postAiJson<{ entitlement: Entitlement }>(
     `${base}/api/mobile/subscription/activate`,
-    { deviceId, plan },
+    {
+      deviceId,
+      plan,
+      ...(couponCode ? { couponCode: couponCode.trim().toUpperCase() } : {}),
+    },
     10000
   );
   return res.entitlement;

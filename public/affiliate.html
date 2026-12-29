@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Affiliate Partner Portal — NoorPath</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #071510;
+      --card: #0e241b;
+      --border: #1e4233;
+      --emerald: #10b981;
+      --emerald-light: #6ee7b7;
+      --gold: #f59e0b;
+      --gold-light: #fde68a;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top, #0f3325 0%, #071510 58%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: #fff; }
+    .brand img { width: 38px; height: 38px; border-radius: 10px; object-fit: cover; }
+    .brand span { font-size: 18px; font-weight: 800; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+    .auth-box { max-width: 480px; margin: 28px auto; }
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: rgba(0, 0, 0, 0.25);
+      padding: 5px;
+      border-radius: 12px;
+      margin-bottom: 18px;
+    }
+    .tab {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 700;
+      font-size: 14px;
+      padding: 10px;
+      border-radius: 9px;
+      cursor: pointer;
+    }
+    .tab.active { background: var(--emerald); color: #052217; }
+    label { display: block; font-size: 12.5px; color: #cbd5e1; margin-bottom: 5px; font-weight: 600; }
+    input {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      color: #fff;
+      font-size: 14px;
+      margin-bottom: 13px;
+    }
+    input:focus { outline: none; border-color: var(--emerald); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: none;
+      border-radius: 11px;
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn-primary { background: linear-gradient(135deg, #10b981, #059669); color: #041d14; width: 100%; }
+    .btn-secondary { background: rgba(255, 255, 255, 0.08); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.14); }
+    .btn-gold { background: var(--gold); color: #071510; }
+    .err {
+      display: none;
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    .ok {
+      display: none;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: var(--emerald-light);
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+    .hero-coupon {
+      background: linear-gradient(135deg, #0d3a29, #122d22);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 18px;
+      padding: 22px;
+      margin-bottom: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .code-pill {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 28px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      color: var(--gold-light);
+      margin: 4px 0;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .stat-label { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
+    .stat-val { font-size: 24px; font-weight: 800; margin-top: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 600px; }
+    th { text-align: left; color: var(--muted); padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    td { padding: 10px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .pill-paid { background: rgba(16,185,129,0.18); color: #6ee7b7; }
+    .pill-unpaid { background: rgba(245,158,11,0.18); color: #fde68a; }
+    .hint { font-size: 12px; color: var(--muted); margin-top: -8px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <a class="brand" href="/">
+        <img src="/logo-icon.png" alt="NoorPath" />
+        <span>NoorPath Partner Portal</span>
+      </a>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a class="btn btn-secondary" href="/">Home</a>
+        <button id="btn-logout" class="btn btn-secondary" style="display:none;">Sign Out</button>
+      </div>
+    </div>
+
+    <!-- AUTH VIEW -->
+    <section id="auth-view" class="card auth-box">
+      <h1 style="margin:0 0 6px;font-size:23px;">Share NoorPath, Earn 20%</h1>
+      <p style="margin:0 0 18px;color:var(--muted);font-size:14px;line-height:1.45;">
+        Your followers get <strong style="color:var(--emerald-light);">10% OFF</strong> NoorPath Pro, and you earn <strong style="color:var(--gold-light);">20% commission</strong> on every referred subscription.
+      </p>
+
+      <div class="tabs">
+        <button class="tab active" id="tab-signup" type="button">Become a Partner</button>
+        <button class="tab" id="tab-login" type="button">Partner Sign In</button>
+      </div>
+
+      <div id="auth-err" class="err"></div>
+
+      <form id="form-signup">
+        <label for="su-name">Full Name or Mosque / Page Name *</label>
+        <input id="su-name" required placeholder="e.g. Bilal Ahmed" />
+
+        <label for="su-email">Email Address *</label>
+        <input id="su-email" type="email" required placeholder="you@example.com" />
+
+        <label for="su-channel">Social Handle / Website (Optional)</label>
+        <input id="su-channel" placeholder="@youtube / @instagram" />
+
+        <label for="su-code">Your Coupon Code (Optional — auto-suggested)</label>
+        <input id="su-code" placeholder="e.g. BILAL10" style="text-transform:uppercase;font-weight:700;letter-spacing:0.06em;" />
+        <div class="hint" id="code-status">3–24 characters. Subscribers receive 10% off automatically.</div>
+
+        <label for="su-pass">Password (min 6 characters) *</label>
+        <input id="su-pass" type="password" required minlength="6" placeholder="Create a password" />
+
+        <button class="btn btn-primary" type="submit">Create Partner Account &amp; Get My Code</button>
+      </form>
+
+      <form id="form-login" style="display:none;">
+        <label for="li-id">Email or Coupon Code *</label>
+        <input id="li-id" required placeholder="you@example.com or BILAL10" />
+
+        <label for="li-pass">Password *</label>
+        <input id="li-pass" type="password" required placeholder="Enter your password" />
+
+        <button class="btn btn-primary" type="submit">Sign In to Partner Dashboard</button>
+      </form>
+    </section>
+
+    <!-- DASHBOARD VIEW -->
+    <section id="dash-view" style="display:none;">
+      <div id="dash-ok" class="ok"></div>
+
+      <div class="hero-coupon">
+        <div>
+          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:var(--emerald-light);" id="partner-greeting">Welcome back</div>
+          <div class="code-pill" id="partner-code">NOOR10</div>
+          <div style="font-size:13.5px;color:#cbd5e1;" id="partner-terms">10% subscriber discount • 20% partner commission</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-copy-code" class="btn btn-gold" type="button">📋 Copy Code</button>
+          <button id="btn-copy-msg" class="btn btn-secondary" type="button">📣 Copy Promo Message</button>
+          <button id="btn-copy-link" class="btn btn-secondary" type="button">🔗 Copy App Link</button>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat-card">
+          <div class="stat-label">Total Referrals</div>
+          <div class="stat-val" id="st-uses" style="color:var(--emerald-light);">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Net Referred Sales</div>
+          <div class="stat-val" id="st-sales" style="color:#7dd3fc;">$0.00</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Pending Commission</div>
+          <div class="stat-val" id="st-unpaid" style="color:var(--gold-light);">$0.00</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Paid Commission</div>
+          <div class="stat-val" id="st-paid" style="color:#34d399;">$0.00</div>
+        </div>
+      </div>
+
+      <div class="card" style="overflow-x:auto;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h2 style="margin:0;font-size:17px;">Your Referred Subscriptions</h2>
+          <button id="btn-refresh" class="btn btn-secondary" type="button" style="padding:7px 12px;font-size:12.5px;">↻ Refresh</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Subscriber</th>
+              <th>Plan</th>
+              <th>Final Price</th>
+              <th>Your Commission</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="partner-rows">
+            <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">No referrals yet — share your code to start earning!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      const TOKEN_KEY = 'noorpath_affiliate_token';
+      const authView = document.getElementById('auth-view');
+      const dashView = document.getElementById('dash-view');
+      const btnLogout = document.getElementById('btn-logout');
+      const authErr = document.getElementById('auth-err');
+      const dashOk = document.getElementById('dash-ok');
+
+      const tabSignup = document.getElementById('tab-signup');
+      const tabLogin = document.getElementById('tab-login');
+      const formSignup = document.getElementById('form-signup');
+      const formLogin = document.getElementById('form-login');
+      const suName = document.getElementById('su-name');
+      const suCode = document.getElementById('su-code');
+      const codeStatus = document.getElementById('code-status');
+
+      let currentDash = null;
+      let codeEdited = false;
+
+      function esc(s) {
+        return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+      function money(n) { return '$' + Number(n || 0).toFixed(2); }
+      function flash(el, msg) {
+        el.textContent = msg;
+        el.style.display = 'block';
+        setTimeout(() => { el.style.display = 'none'; }, 4000);
+      }
+
+      tabSignup.addEventListener('click', () => {
+        tabSignup.classList.add('active'); tabLogin.classList.remove('active');
+        formSignup.style.display = 'block'; formLogin.style.display = 'none'; authErr.style.display = 'none';
+      });
+      tabLogin.addEventListener('click', () => {
+        tabLogin.classList.add('active'); tabSignup.classList.remove('active');
+        formLogin.style.display = 'block'; formSignup.style.display = 'none'; authErr.style.display = 'none';
+      });
+
+      suName.addEventListener('input', () => {
+        if (codeEdited) return;
+        const base = suName.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+        suCode.value = base ? base + '10' : '';
+      });
+      let checkTimer = null;
+      suCode.addEventListener('input', () => {
+        codeEdited = true;
+        suCode.value = suCode.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+        clearTimeout(checkTimer);
+        const val = suCode.value;
+        if (!val) {
+          codeStatus.textContent = '3–24 characters. Leave blank to auto-generate.';
+          codeStatus.style.color = '#94a3b8';
+          return;
+        }
+        checkTimer = setTimeout(async () => {
+          const res = await fetch('/api/affiliate/check-code?code=' + encodeURIComponent(val));
+          const data = await res.json();
+          if (data.available) {
+            codeStatus.textContent = '✓ ' + data.code + ' is available!';
+            codeStatus.style.color = '#6ee7b7';
+          } else {
+            codeStatus.textContent = data.error || 'Code unavailable.';
+            codeStatus.style.color = '#fca5a5';
+          }
+        }, 280);
+      });
+
+      function renderDashboard(dash) {
+        currentDash = dash;
+        authView.style.display = 'none';
+        dashView.style.display = 'block';
+        btnLogout.style.display = 'inline-flex';
+
+        const a = dash.affiliate;
+        const s = dash.stats;
+        document.getElementById('partner-greeting').textContent = `Welcome, ${a.name} (${a.status.toUpperCase()})`;
+        document.getElementById('partner-code').textContent = a.code;
+        document.getElementById('partner-terms').textContent = `${a.discountPercent}% subscriber discount • ${a.commissionPercent}% commission per referred subscription`;
+        document.getElementById('st-uses').textContent = String(s.redemptionCount || 0);
+        document.getElementById('st-sales').textContent = money(s.netRevenue);
+        document.getElementById('st-unpaid').textContent = money(s.unpaidCommission);
+        document.getElementById('st-paid').textContent = money(s.paidCommission);
+
+        const rowsEl = document.getElementById('partner-rows');
+        if (!dash.redemptions || !dash.redemptions.length) {
+          rowsEl.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">No referrals yet — share your code to start earning!</td></tr>';
+        } else {
+          rowsEl.innerHTML = dash.redemptions.map((r) => `
+            <tr>
+              <td style="color:var(--muted);">${esc(new Date(r.createdAt).toLocaleDateString())}</td>
+              <td style="font-family:monospace;">${esc(r.deviceLabel)}</td>
+              <td style="text-transform:capitalize;">${esc(r.plan)}</td>
+              <td>${money(r.finalPrice)} <span style="color:var(--muted);font-size:11.5px;">(-${esc(r.discountPercent)}%)</span></td>
+              <td style="color:var(--gold-light);font-weight:700;">${money(r.commissionAmount)}</td>
+              <td><span class="pill ${r.payoutStatus === 'paid' ? 'pill-paid' : 'pill-unpaid'}">${esc(r.payoutStatus.toUpperCase())}</span></td>
+            </tr>
+          `).join('');
+        }
+      }
+
+      async function loadMe() {
+        const token = localStorage.getItem(TOKEN_KEY);
+        if (!token) return;
+        const res = await fetch('/api/affiliate/me', { headers: { Authorization: 'Bearer ' + token } });
+        if (!res.ok) {
+          localStorage.removeItem(TOKEN_KEY);
+          return;
+        }
+        const data = await res.json();
+        if (data.success && data.dashboard) renderDashboard(data.dashboard);
+      }
+
+      formSignup.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        authErr.style.display = 'none';
+        const res = await fetch('/api/affiliate/signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: suName.value.trim(),
+            email: document.getElementById('su-email').value.trim(),
+            channel: document.getElementById('su-channel').value.trim(),
+            code: suCode.value.trim(),
+            password: document.getElementById('su-pass').value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          authErr.textContent = data.error || 'Could not create partner account.';
+          authErr.style.display = 'block';
+          return;
+        }
+        localStorage.setItem(TOKEN_KEY, data.token);
+        renderDashboard(data.dashboard);
+        flash(dashOk, 'Welcome aboard! Your partner code is active and ready to share.');
+      });
+
+      formLogin.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        authErr.style.display = 'none';
+        const res = await fetch('/api/affiliate/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            identifier: document.getElementById('li-id').value.trim(),
+            password: document.getElementById('li-pass').value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          authErr.textContent = data.error || 'Invalid credentials.';
+          authErr.style.display = 'block';
+          return;
+        }
+        localStorage.setItem(TOKEN_KEY, data.token);
+        renderDashboard(data.dashboard);
+      });
+
+      btnLogout.addEventListener('click', () => {
+        localStorage.removeItem(TOKEN_KEY);
+        currentDash = null;
+        dashView.style.display = 'none';
+        btnLogout.style.display = 'none';
+        authView.style.display = 'block';
+      });
+
+      document.getElementById('btn-refresh').addEventListener('click', loadMe);
+      document.getElementById('btn-copy-code').addEventListener('click', async () => {
+        if (!currentDash) return;
+        await navigator.clipboard.writeText(currentDash.affiliate.code).catch(() => {});
+        flash(dashOk, 'Coupon code copied: ' + currentDash.affiliate.code);
+      });
+      document.getElementById('btn-copy-msg').addEventListener('click', async () => {
+        if (!currentDash) return;
+        await navigator.clipboard.writeText(currentDash.shareLinks.promoMessage).catch(() => {});
+        flash(dashOk, 'Ready-to-share promo message copied!');
+      });
+      document.getElementById('btn-copy-link').addEventListener('click', async () => {
+        if (!currentDash) return;
+        await navigator.clipboard.writeText(currentDash.shareLinks.appPaywallLink).catch(() => {});
+        flash(dashOk, 'Direct app link copied: ' + currentDash.shareLinks.appPaywallLink);
+      });
+
+      loadMe();
+    })();
+  </script>
+</body>
+</html>

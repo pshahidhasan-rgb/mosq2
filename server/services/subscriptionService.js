@@ -14,6 +14,12 @@ const path = require('path');
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const ACCOUNTS_FILE = path.join(DATA_DIR, 'mobile_accounts.json');
 
+const PLAN_PRICES = Object.freeze({
+  monthly: 4.99,
+  annual: 39.99,
+  lifetime: 79.99
+});
+
 const FREE_LIMITS = {
   scholarPerDay: 5,
   debaterPerDay: 5,
@@ -174,6 +180,7 @@ class SubscriptionService {
       isPro,
       showAds: limits.showAds,
       expiresAt: acc.expiresAt,
+      appliedCoupon: acc.appliedCoupon || null,
       limits,
       usage: {
         scholarToday: acc.daily.scholar || 0,
@@ -188,9 +195,9 @@ class SubscriptionService {
         personalMinutesMonth: Math.max(0, Number((limits.personalMinutesPerMonth - (acc.monthly.personalMinutes || 0)).toFixed(2)))
       },
       plans: [
-        { id: 'monthly', name: 'NoorPath Pro Monthly', priceLabel: '$4.99 / mo', savings: null },
-        { id: 'annual', name: 'NoorPath Pro Annual', priceLabel: '$39.99 / yr', savings: 'Save 33%' },
-        { id: 'lifetime', name: 'Ummah Lifetime Supporter', priceLabel: '$79.99 once', savings: 'Best Forever' }
+        { id: 'monthly', name: 'NoorPath Pro Monthly', price: PLAN_PRICES.monthly, priceLabel: '$4.99 / mo', savings: null },
+        { id: 'annual', name: 'NoorPath Pro Annual', price: PLAN_PRICES.annual, priceLabel: '$39.99 / yr', savings: 'Save 33%' },
+        { id: 'lifetime', name: 'Ummah Lifetime Supporter', price: PLAN_PRICES.lifetime, priceLabel: '$79.99 once', savings: 'Best Forever' }
       ]
     };
   }
@@ -248,7 +255,7 @@ class SubscriptionService {
     return { allowed: true, upgradeReason: null, entitlement: this._serialize(acc) };
   }
 
-  activatePlan(deviceId, { plan = 'annual' } = {}) {
+  activatePlan(deviceId, { plan = 'annual', coupon = null } = {}) {
     const acc = this._getOrCreateAccount(deviceId);
     const validPlans = new Set(['monthly', 'annual', 'lifetime', 'preview_trial']);
     const chosenPlan = validPlans.has(plan) ? plan : 'annual';
@@ -263,6 +270,20 @@ class SubscriptionService {
     } else {
       acc.expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
     }
+    if (coupon && coupon.code) {
+      acc.appliedCoupon = {
+        code: coupon.code,
+        affiliateId: coupon.affiliateId || null,
+        affiliateName: coupon.affiliateName || '',
+        discountPercent: coupon.discountPercent || 10,
+        originalPrice: coupon.originalPrice,
+        discountAmount: coupon.discountAmount,
+        finalPrice: coupon.finalPrice,
+        appliedAt: Date.now()
+      };
+    } else {
+      acc.appliedCoupon = null;
+    }
     acc.updatedAt = Date.now();
     this._saveToDisk();
     return this._serialize(acc);
@@ -273,6 +294,7 @@ class SubscriptionService {
     acc.tier = 'free';
     acc.plan = 'free';
     acc.expiresAt = null;
+    acc.appliedCoupon = null;
     acc.updatedAt = Date.now();
     this._saveToDisk();
     return this._serialize(acc);
@@ -284,4 +306,4 @@ class SubscriptionService {
   }
 }
 
-module.exports = { SubscriptionService, FREE_LIMITS, PRO_LIMITS, HALAL_NATIVE_ADS };
+module.exports = { SubscriptionService, FREE_LIMITS, PRO_LIMITS, HALAL_NATIVE_ADS, PLAN_PRICES };

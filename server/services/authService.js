@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const ADMIN_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;   // 7 days
 const SESSION_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (immediately revocable on password change/disable)
 const TRIAL_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;        // 2 hours max
+const AFFILIATE_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 function getAdminPin() {
   return (process.env.ADMIN_PIN || 'mosq2026').trim();
@@ -83,11 +84,14 @@ function verifyToken(token) {
     const payload = JSON.parse(base64UrlDecode(payloadStr));
     if (!payload || typeof payload !== 'object') return null;
     if (typeof payload.exp !== 'number' || Date.now() > payload.exp) return null;
-    if (payload.role !== 'admin' && payload.role !== 'trial' && payload.role !== 'session') return null;
+    if (payload.role !== 'admin' && payload.role !== 'trial' && payload.role !== 'session' && payload.role !== 'affiliate') return null;
     if ((payload.role === 'trial' || payload.role === 'session') && (!payload.sessionId || typeof payload.sessionId !== 'string')) {
       return null;
     }
     if (payload.role === 'session' && (!payload.fp || typeof payload.fp !== 'string')) {
+      return null;
+    }
+    if (payload.role === 'affiliate' && (!payload.affiliateId || typeof payload.affiliateId !== 'string')) {
       return null;
     }
     return payload;
@@ -169,6 +173,17 @@ function issueTrialToken(sessionId) {
   });
 }
 
+function issueAffiliateToken(affiliateId) {
+  const now = Date.now();
+  return signPayload({
+    role: 'affiliate',
+    affiliateId,
+    iat: now,
+    exp: now + AFFILIATE_TOKEN_TTL_MS,
+    jti: crypto.randomBytes(8).toString('hex')
+  });
+}
+
 function extractTokenFromRequest(req) {
   if (!req) return null;
   const authHeader = req.headers && req.headers.authorization;
@@ -203,6 +218,7 @@ module.exports = {
   ADMIN_TOKEN_TTL_MS,
   SESSION_TOKEN_TTL_MS,
   TRIAL_TOKEN_TTL_MS,
+  AFFILIATE_TOKEN_TTL_MS,
   getAdminPin,
   verifyAdminPin,
   hashSessionPassword,
@@ -210,6 +226,7 @@ module.exports = {
   issueAdminToken,
   issueSessionToken,
   issueTrialToken,
+  issueAffiliateToken,
   verifyToken,
   extractTokenFromRequest,
   authenticateRequest,

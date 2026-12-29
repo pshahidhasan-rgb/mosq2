@@ -15,7 +15,15 @@ function DeepLinkListener() {
     const handleIncomingUrl = (url?: string | null) => {
       if (!url) return;
       if (url.startsWith('noorpath://paywall') || url.startsWith('mishkah://paywall')) {
-        router.push('/paywall');
+        let code = '';
+        try {
+          const parsed = new URL(url);
+          code = (parsed.searchParams.get('code') || '').trim().toUpperCase();
+        } catch {}
+        router.push({
+          pathname: '/paywall',
+          params: code ? { code } : undefined,
+        });
         return;
       }
       const target = parseQrTarget(url, preferences.serverUrl);

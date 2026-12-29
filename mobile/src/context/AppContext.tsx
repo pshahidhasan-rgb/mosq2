@@ -65,7 +65,7 @@ interface AppContextValue {
   entitlement: Entitlement;
   setEntitlementLocal: (ent: Entitlement) => void;
   refreshEntitlement: () => Promise<void>;
-  activatePro: (plan?: string) => Promise<Entitlement>;
+  activatePro: (plan?: string, couponCode?: string) => Promise<Entitlement>;
   switchToFree: () => Promise<Entitlement>;
   recentMosques: RecentMosque[];
   recordRecentMosque: (mosque: { id: string; mosqueName: string; serverUrl: string }) => Promise<void>;
@@ -164,8 +164,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [deviceId, preferences.serverUrl]);
 
   const activatePro = useCallback(
-    async (plan = 'annual') => {
-      const ent = await activateSubscriptionPlan(preferences.serverUrl, deviceId, plan);
+    async (plan = 'annual', couponCode?: string) => {
+      const ent = await activateSubscriptionPlan(preferences.serverUrl, deviceId, plan, couponCode);
       setEntitlement(ent);
       saveCachedEntitlement(ent);
       return ent;
