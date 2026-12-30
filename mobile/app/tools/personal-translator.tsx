@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -58,6 +59,7 @@ export default function PersonalTranslatorScreen() {
         try {
           if (recorder.isRecording) recorder.stop().catch(() => {});
         } catch {}
+        setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -143,6 +145,7 @@ export default function PersonalTranslatorScreen() {
           if (!ok) {
             listeningRef.current = false;
             setIsListening(false);
+            setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
             return;
           }
         }
@@ -151,6 +154,7 @@ export default function PersonalTranslatorScreen() {
       setStatusNote('Could not capture audio clip. Please try again.');
       listeningRef.current = false;
       setIsListening(false);
+      setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       return;
     }
 
@@ -165,11 +169,13 @@ export default function PersonalTranslatorScreen() {
       } catch {
         listeningRef.current = false;
         setIsListening(false);
+        setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         setStatusNote('Microphone cycle paused. Tap Start Listening to resume.');
       }
     } else {
       listeningRef.current = false;
       setIsListening(false);
+      setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
   };
 
@@ -227,7 +233,11 @@ export default function PersonalTranslatorScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={[styles.heroCard, isListening && styles.heroCardRecording]}>
           <View style={[styles.micCircle, isListening && styles.micCircleRecording]}>
             <Ionicons name={isListening ? 'stop' : 'mic'} size={32} color={isListening ? '#fff' : COLORS.bg} />
@@ -294,7 +304,8 @@ export default function PersonalTranslatorScreen() {
             </View>
           );
         })}
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       <UpgradeBannerModal
         visible={Boolean(upgradeMsg)}

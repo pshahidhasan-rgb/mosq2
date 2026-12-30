@@ -2,7 +2,7 @@
   "expo": {
     "name": "NoorPath",
     "slug": "noorpath-mobile",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "noorpath",
@@ -15,6 +15,7 @@
     },
     "ios": {
       "bundleIdentifier": "ai.noorpath.mobile",
+      "buildNumber": "3",
       "supportsTablet": true,
       "associatedDomains": [
         "applinks:187.52.124.4.sslip.io"
@@ -26,12 +27,13 @@
         "NSMicrophoneUsageDescription": "Use your phone microphone for personal live Khutbah translation and Hifz recitation checking.",
         "UIBackgroundModes": [
           "audio"
-        ]
+        ],
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "package": "ai.noorpath.mobile",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#071510",
         "foregroundImage": "./assets/adaptive-icon.png"
@@ -85,7 +87,19 @@
           "cameraPermission": "Allow NoorPath to scan mosque QR codes and Halal product labels."
         }
       ],
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow NoorPath to use your microphone for personal live Khutbah translation and Hifz checking."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow NoorPath to select ingredient label photos for Halal scanning.",
+          "cameraPermission": "Allow NoorPath to take photos of product labels for Halal scanning."
+        }
+      ],
       [
         "expo-location",
         {

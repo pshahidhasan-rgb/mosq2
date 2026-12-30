@@ -31,7 +31,6 @@ export class KhutbahAudioController {
   private webAudio: HTMLAudioElement | null = null;
   private webObjectUrl: string | null = null;
   private tempNativeFile: { delete: () => void } | null = null;
-  private audioModeConfigured = false;
   private onStateChange: (state: PlaybackStatusSnapshot) => void;
 
   constructor(onStateChange: (state: PlaybackStatusSnapshot) => void) {
@@ -170,17 +169,17 @@ export class KhutbahAudioController {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { File, Paths } = require('expo-file-system');
 
-    if (!this.audioModeConfigured) {
-      try {
-        await setAudioModeAsync({
-          playsInSilentMode: true,
-          shouldPlayInBackground: true,
-          interruptionMode: 'duckOthers',
-        });
-        this.audioModeConfigured = true;
-      } catch {
-        // Proceed even if audio mode configuration is rejected
-      }
+    // Always restore playback audio session so iOS routes TTS through main speaker
+    // even after microphone recording (Tarjam Anywhere) used allowsRecording: true.
+    try {
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+        interruptionMode: 'duckOthers',
+      });
+    } catch {
+      // Proceed even if audio mode configuration is rejected
     }
 
     if (token !== this.playToken) return 'cancelled';

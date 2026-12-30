@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -154,7 +156,11 @@ export default function PaywallScreen() {
         <View style={{ width: 36 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <LinearGradient
           colors={['#10b981', '#065f46', '#0e291e']}
           style={styles.heroCard}
@@ -327,7 +333,8 @@ export default function PaywallScreen() {
         <Text style={styles.footnote}>
           Testing mode unlocks Pro on this device immediately and records any applied partner coupon code in the NoorPath Affiliate Dashboard so you can verify both Ad-Free Pro, 10% discounts, and affiliate tracking before connecting store billing.
         </Text>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
