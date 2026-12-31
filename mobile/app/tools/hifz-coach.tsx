@@ -197,7 +197,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -265,7 +265,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
   },
   peekText: { color: COLORS.emeraldLight, fontSize: 12.5, fontWeight: '800' },
   revealBtn: {
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 9,

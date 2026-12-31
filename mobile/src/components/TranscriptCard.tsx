@@ -1,18 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
   getBookButtonLabel,
   getLocalizedRefLabel,
   isRtlLanguage,
 } from '../constants/languages';
-import { getTextMetrics } from '../utils/textMetrics';
-import { useTheme, useThemedStyles } from '../context/ThemeContext';
 import type { Palette } from '../constants/palettes';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
 import { fetchAiExplanation, fetchScriptureCommentary } from '../services/api';
 import type { CommentaryResponse, TranscriptSegment } from '../types/session';
-import { pickSegmentText } from '../utils/segmentHelpers';
+import { normForCompare, pickSegmentText } from '../utils/segmentHelpers';
+import { getTextMetrics } from '../utils/textMetrics';
 import type { AiExplainRequestTarget } from './AiExplainModal';
+
+const NOORPATH_ICON = require('../../assets/icon.png');
+const HAS_ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
 interface TranscriptCardProps {
   segment: TranscriptSegment;
@@ -25,6 +28,7 @@ interface TranscriptCardProps {
   isSpeaking: boolean;
   onSelect: () => void;
   onPlaySingle: () => void;
+  onStopAudio?: () => void;
   onOpenAiExplain: (target: AiExplainRequestTarget) => void;
 }
 
@@ -39,6 +43,7 @@ export function TranscriptCard({
   isSpeaking,
   onSelect,
   onPlaySingle,
+  onStopAudio,
   onOpenAiExplain,
 }: TranscriptCardProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -55,9 +60,19 @@ export function TranscriptCard({
   const scale = getTextMetrics(fontSize);
   const rtl = isRtlLanguage(language);
   const mainText = pickSegmentText(segment, language);
+  const rawOriginal = (segment.arabic || '').trim();
+  const originalIsArabic = HAS_ARABIC_RE.test(rawOriginal);
+  const showOriginal =
+    showArabic &&
+    rawOriginal.length > 0 &&
+    ((originalIsArabic && language !== 'ar') ||
+      normForCompare(rawOriginal) !== normForCompare(mainText));
+
   const ref = segment.reference;
   const refLabel = ref ? getLocalizedRefLabel(ref, language) : '';
   const commentary = commentaryCache[language];
+  const commentaryFontSize = Math.max(12, scale.body - 1);
+  const commentaryLineHeight = Math.round(commentaryFontSize * 1.58);
 
   const loadCommentary = async () => {
     if (!ref) return;
@@ -122,9 +137,17 @@ export function TranscriptCard({
     }
   };
 
+  const handlePlayOrStop = () => {
+    if (isSpeaking && onStopAudio) {
+      onStopAudio();
+    } else {
+      onPlaySingle();
+    }
+  };
+
   return (
     <TouchableOpacity
-      activeOpacity={0.9}
+      activeOpacity={0.92}
       onPress={onSelect}
       style={[
         styles.card,
@@ -132,11 +155,21 @@ export function TranscriptCard({
         isSpeaking && styles.cardSpeaking,
       ]}
     >
-      {/* Card Top Meta Row */}
+      {/* Card Top Meta Row (matches .trans-card-head in public/join.html) */}
       <View style={styles.topRow}>
-        <View style={styles.cardNumPill}>
-          <Text style={styles.cardNumText}>#{cardNumber}</Text>
-          {isSpeaking && <Text style={styles.speakingTag}>SPEAKING</Text>}
+        <View style={styles.topLeft}>
+          <View style={styles.glyphWrap}>
+            <Image source={NOORPATH_ICON} style={styles.glyphImg} resizeMode="cover" />
+          </View>
+          <Text style={[styles.cardNumText, isSelected && styles.cardNumSelected]}>
+            #{cardNumber}
+          </Text>
+          {isSpeaking && (
+            <View style={styles.playingPill}>
+              <Ionicons name="volume-high" size={11} color={COLORS.emeraldLight} />
+              <Text style={styles.playingPillText}>Playing</Text>
+            </View>
+          )}
         </View>
 
         <View style={styles.actionsRow}>
@@ -144,21 +177,30 @@ export function TranscriptCard({
             style={styles.actionPill}
             onPress={() =>
               onOpenAiExplain({
-                text: mainText || segment.arabic || '',
-                contextArabic: ref?.canonicalArabic || segment.arabic || '',
+                text: mainText || rawOriginal || '',
+                contextArabic: ref?.canonicalArabic || rawOriginal || '',
                 referenceLabel: refLabel,
                 referenceKind: ref?.kind || '',
               })
             }
           >
-            <Ionicons name="sparkles-outline" size={13} color={COLORS.emeraldLight} />
+            <Ionicons name="sparkles-outline" size={12} color={COLORS.emeraldLight} />
             <Text style={styles.actionPillText}>AI Explain</Text>
           </TouchableOpacity>
 
           {(isSelected || isSpeaking) && (
-            <TouchableOpacity style={styles.playCardBtn} onPress={onPlaySingle}>
-              <Ionicons name="play" size={12} color={COLORS.goldLight} />
-              <Text style={styles.playCardText}>Play card</Text>
+            <TouchableOpacity
+              style={[styles.playCardBtn, isSpeaking && styles.playCardBtnActive]}
+              onPress={handlePlayOrStop}
+            >
+              <Ionicons
+                name={isSpeaking ? 'stop' : 'play'}
+                size={11}
+                color={isSpeaking ? COLORS.emeraldLight : COLORS.goldLight}
+              />
+              <Text style={[styles.playCardText, isSpeaking && styles.playCardTextActive]}>
+                {isSpeaking ? 'Stop' : 'Play card'}
+              </Text>
             </TouchableOpacity>
           )}
         </View>
@@ -167,29 +209,41 @@ export function TranscriptCard({
       {/* Main Translated Text */}
       <Text
         selectable
+        allowFontScaling={false}
         style={[
           styles.mainText,
           { fontSize: scale.body, lineHeight: scale.lineHeight },
           rtl && styles.rtlText,
         ]}
       >
-        {mainText || '...'}
+        {mainText || 'Translating…'}
       </Text>
 
-      {/* Original Arabic Sub-Text (when enabled & language !== 'ar') */}
-      {showArabic && !!segment.arabic && language !== 'ar' && (
-        <Text
-          selectable
-          style={[
-            styles.arabicText,
-            { fontSize: scale.arabic, lineHeight: scale.arabicLineHeight },
-          ]}
-        >
-          {segment.arabic}
-        </Text>
+      {/* Divider + Original Text (Arabic RTL or non-Arabic source speech) */}
+      {showOriginal && (
+        <>
+          <View style={styles.divider} />
+          <Text
+            selectable
+            allowFontScaling={false}
+            style={
+              originalIsArabic
+                ? [
+                    styles.arabicText,
+                    { fontSize: scale.arabic, lineHeight: scale.arabicLineHeight },
+                  ]
+                : [
+                    styles.originalPlainText,
+                    { fontSize: scale.small, lineHeight: Math.round(scale.small * 1.55) },
+                  ]
+            }
+          >
+            {rawOriginal}
+          </Text>
+        </>
       )}
 
-      {/* Scripture Reference Row */}
+      {/* Scripture Reference Row + Collapsible Tafsir / Sharh Drawer */}
       {ref && !!refLabel && (
         <View style={styles.refContainer}>
           <View style={styles.refRow}>
@@ -199,18 +253,15 @@ export function TranscriptCard({
                 ref.kind === 'quran' ? styles.refBadgeQuran : styles.refBadgeHadith,
               ]}
             >
-              <Ionicons
-                name={ref.kind === 'quran' ? 'book' : 'document-text'}
-                size={13}
-                color={ref.kind === 'quran' ? COLORS.goldLight : COLORS.emeraldLight}
-              />
               <Text
                 style={[
                   styles.refBadgeText,
                   ref.kind === 'quran' ? styles.refTextQuran : styles.refTextHadith,
+                  rtl && styles.rtlText,
                 ]}
                 numberOfLines={2}
               >
+                {ref.kind === 'quran' ? '📖 ' : '📜 '}
                 {refLabel}
               </Text>
             </View>
@@ -220,8 +271,12 @@ export function TranscriptCard({
               onPress={handleToggleDrawer}
               activeOpacity={0.8}
             >
-              <Ionicons name="book-outline" size={14} color={COLORS.emeraldLight} />
-              <Text style={styles.tafsirBtnText}>
+              <Ionicons
+                name="book-outline"
+                size={13}
+                color={drawerOpen ? COLORS.emeraldLight : COLORS.text}
+              />
+              <Text style={[styles.tafsirBtnText, drawerOpen && styles.tafsirBtnTextOpen]}>
                 {getBookButtonLabel(ref.kind, language)} {drawerOpen ? '▴' : '▾'}
               </Text>
             </TouchableOpacity>
@@ -240,13 +295,36 @@ export function TranscriptCard({
                 </TouchableOpacity>
               ) : commentary ? (
                 <>
-                  <View style={styles.sourceBadge}>
-                    <Text style={styles.sourceBadgeText}>
+                  <View
+                    style={[
+                      styles.sourceBadge,
+                      commentary.sourceType === 'authentic_book'
+                        ? styles.sourceBadgeAuthentic
+                        : styles.sourceBadgeAi,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sourceBadgeText,
+                        commentary.sourceType === 'authentic_book'
+                          ? styles.sourceBadgeTextAuthentic
+                          : styles.sourceBadgeTextAi,
+                      ]}
+                    >
                       {commentary.sourceType === 'authentic_book' ? '📚 ' : '🤖 '}
                       {commentary.sourceBook || 'Authentic Commentary'}
                     </Text>
                   </View>
-                  <Text style={[styles.drawerBody, rtl && styles.rtlText]}>
+
+                  <Text
+                    selectable
+                    allowFontScaling={false}
+                    style={[
+                      styles.drawerBody,
+                      { fontSize: commentaryFontSize, lineHeight: commentaryLineHeight },
+                      rtl && styles.rtlText,
+                    ]}
+                  >
                     {commentary.explanation}
                   </Text>
 
@@ -255,7 +333,7 @@ export function TranscriptCard({
                     onPress={handleSimpleInsideDrawer}
                     disabled={simpleLoading}
                   >
-                    <Ionicons name="sparkles" size={14} color={COLORS.emeraldLight} />
+                    <Ionicons name="sparkles" size={13} color={COLORS.emeraldLight} />
                     <Text style={styles.simpleInsideBtnText}>Explain Simply with AI</Text>
                   </TouchableOpacity>
 
@@ -265,7 +343,17 @@ export function TranscriptCard({
                       {simpleLoading ? (
                         <ActivityIndicator size="small" color={COLORS.emerald} />
                       ) : (
-                        <Text style={[styles.drawerBody, rtl && styles.rtlText]}>{simpleText}</Text>
+                        <Text
+                          selectable
+                          allowFontScaling={false}
+                          style={[
+                            styles.drawerBody,
+                            { fontSize: commentaryFontSize, lineHeight: commentaryLineHeight },
+                            rtl && styles.rtlText,
+                          ]}
+                        >
+                          {simpleText}
+                        </Text>
                       )}
                     </View>
                   )}
@@ -279,235 +367,299 @@ export function TranscriptCard({
   );
 }
 
-const makeStyles = (COLORS: Palette) => StyleSheet.create({
-  card: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 16,
-    padding: 15,
-    marginBottom: 12,
-  },
-  cardSelected: {
-    backgroundColor: COLORS.cardSelected,
-    borderColor: COLORS.emerald,
-    borderWidth: 1.5,
-  },
-  cardSpeaking: {
-    borderColor: COLORS.gold,
-    borderWidth: 1.8,
-    shadowColor: COLORS.gold,
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  cardNumPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  cardNumText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.textSubtle,
-  },
-  speakingTag: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    color: COLORS.goldLight,
-    backgroundColor: COLORS.goldMuted,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  actionPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: COLORS.emeraldMuted,
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
-  },
-  actionPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: COLORS.emeraldLight,
-  },
-  playCardBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: COLORS.goldMuted,
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
-  },
-  playCardText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: COLORS.goldLight,
-  },
-  mainText: {
-    color: COLORS.text,
-    fontWeight: '500',
-  },
-  arabicText: {
-    color: COLORS.textMuted,
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
-    writingDirection: 'rtl',
-    textAlign: 'right',
-  },
-  rtlText: {
-    writingDirection: 'rtl',
-    textAlign: 'right',
-  },
-  refContainer: {
-    marginTop: 12,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
-  },
-  refRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  refBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    maxWidth: '72%',
-  },
-  refBadgeQuran: {
-    backgroundColor: COLORS.goldMuted,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
-  },
-  refBadgeHadith: {
-    backgroundColor: COLORS.emeraldMuted,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-  },
-  refBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  refTextQuran: {
-    color: COLORS.goldLight,
-  },
-  refTextHadith: {
-    color: COLORS.emeraldLight,
-  },
-  tafsirBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  tafsirBtnOpen: {
-    backgroundColor: COLORS.emeraldMuted,
-    borderColor: COLORS.emerald,
-  },
-  tafsirBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.emeraldLight,
-  },
-  drawer: {
-    marginTop: 10,
-    backgroundColor: 'rgba(7, 21, 16, 0.72)',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 12,
-  },
-  drawerLoading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  drawerLoadingText: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-  },
-  drawerError: {
-    color: COLORS.danger,
-    fontSize: 13,
-  },
-  sourceBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: COLORS.emeraldMuted,
-    borderRadius: 8,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    marginBottom: 8,
-  },
-  sourceBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.emeraldLight,
-  },
-  drawerBody: {
-    fontSize: 14,
-    lineHeight: 22,
-    color: COLORS.textSecondary,
-  },
-  simpleInsideBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-end',
-    gap: 5,
-    marginTop: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: COLORS.emeraldMuted,
-    borderWidth: 1,
-    borderColor: COLORS.emerald,
-  },
-  simpleInsideBtnText: {
-    color: COLORS.emeraldLight,
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  simpleBox: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.1)',
-  },
-  simpleBoxHeader: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.emeraldLight,
-    letterSpacing: 0.6,
-    marginBottom: 6,
-  },
-});
+const makeStyles = (COLORS: Palette) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: COLORS.card,
+      borderWidth: 1.5,
+      borderColor: COLORS.border,
+      borderRadius: 14,
+      paddingHorizontal: 15,
+      paddingVertical: 14,
+      marginBottom: 11,
+      shadowColor: COLORS.shadow,
+      shadowOpacity: 0.16,
+      shadowOffset: { width: 0, height: 3 },
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    cardSelected: {
+      backgroundColor: COLORS.cardSelected,
+      borderColor: COLORS.gold,
+      borderWidth: 1.8,
+      shadowColor: COLORS.gold,
+      shadowOpacity: 0.2,
+      shadowRadius: 10,
+      elevation: 4,
+    },
+    cardSpeaking: {
+      backgroundColor: COLORS.cardSelected,
+      borderColor: COLORS.emerald,
+      borderWidth: 2,
+      shadowColor: COLORS.emerald,
+      shadowOpacity: 0.28,
+      shadowRadius: 12,
+      elevation: 5,
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      marginBottom: 8,
+      minHeight: 26,
+    },
+    topLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    glyphWrap: {
+      width: 18,
+      height: 18,
+      borderRadius: 4,
+      overflow: 'hidden',
+      backgroundColor: COLORS.emeraldMuted,
+    },
+    glyphImg: {
+      width: 18,
+      height: 18,
+    },
+    cardNumText: {
+      fontSize: 11.5,
+      fontWeight: '800',
+      color: COLORS.textSubtle,
+      letterSpacing: 0.3,
+    },
+    cardNumSelected: {
+      color: COLORS.goldLight,
+    },
+    playingPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 999,
+      backgroundColor: COLORS.emeraldMuted,
+      borderWidth: 1,
+      borderColor: COLORS.borderStrong,
+    },
+    playingPillText: {
+      fontSize: 10.5,
+      fontWeight: '800',
+      color: COLORS.emeraldLight,
+    },
+    actionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 0,
+    },
+    actionPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: COLORS.emeraldMuted,
+      borderWidth: 1,
+      borderColor: COLORS.borderStrong,
+    },
+    actionPillText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: COLORS.emeraldLight,
+    },
+    playCardBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: COLORS.goldMuted,
+      borderWidth: 1,
+      borderColor: COLORS.gold,
+    },
+    playCardBtnActive: {
+      backgroundColor: COLORS.emeraldMuted,
+      borderColor: COLORS.emerald,
+    },
+    playCardText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: COLORS.goldLight,
+    },
+    playCardTextActive: {
+      color: COLORS.emeraldLight,
+    },
+    mainText: {
+      color: COLORS.text,
+      fontWeight: '600',
+    },
+    divider: {
+      height: 1,
+      backgroundColor: COLORS.fillStrong,
+      marginVertical: 10,
+    },
+    arabicText: {
+      color: COLORS.textSecondary,
+      writingDirection: 'rtl',
+      textAlign: 'right',
+    },
+    originalPlainText: {
+      color: COLORS.textMuted,
+      fontWeight: '500',
+    },
+    rtlText: {
+      writingDirection: 'rtl',
+      textAlign: 'right',
+    },
+    refContainer: {
+      marginTop: 12,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderStyle: 'dashed',
+      borderTopColor: COLORS.fillStrong,
+    },
+    refRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      flexWrap: 'wrap',
+    },
+    refBadge: {
+      paddingHorizontal: 10,
+      paddingVertical: 4.5,
+      borderRadius: 999,
+      borderWidth: 1,
+      maxWidth: '72%',
+    },
+    refBadgeQuran: {
+      backgroundColor: COLORS.goldMuted,
+      borderColor: COLORS.gold,
+    },
+    refBadgeHadith: {
+      backgroundColor: COLORS.emeraldMuted,
+      borderColor: COLORS.emerald,
+    },
+    refBadgeText: {
+      fontSize: 11.5,
+      fontWeight: '800',
+    },
+    refTextQuran: {
+      color: COLORS.goldLight,
+    },
+    refTextHadith: {
+      color: COLORS.emeraldLight,
+    },
+    tafsirBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: COLORS.fillSubtle,
+      borderWidth: 1,
+      borderColor: COLORS.borderStrong,
+    },
+    tafsirBtnOpen: {
+      backgroundColor: COLORS.emeraldMuted,
+      borderColor: COLORS.emerald,
+    },
+    tafsirBtnText: {
+      fontSize: 11.5,
+      fontWeight: '800',
+      color: COLORS.text,
+    },
+    tafsirBtnTextOpen: {
+      color: COLORS.emeraldLight,
+    },
+    drawer: {
+      marginTop: 10,
+      backgroundColor: COLORS.surfaceElevated,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: COLORS.borderStrong,
+      padding: 12,
+    },
+    drawerLoading: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    drawerLoadingText: {
+      color: COLORS.textMuted,
+      fontSize: 13,
+    },
+    drawerError: {
+      color: COLORS.danger,
+      fontSize: 13,
+    },
+    sourceBadge: {
+      alignSelf: 'flex-start',
+      borderRadius: 10,
+      borderWidth: 1,
+      paddingHorizontal: 9,
+      paddingVertical: 3.5,
+      marginBottom: 8,
+    },
+    sourceBadgeAuthentic: {
+      backgroundColor: COLORS.emeraldMuted,
+      borderColor: COLORS.borderStrong,
+    },
+    sourceBadgeAi: {
+      backgroundColor: COLORS.goldMuted,
+      borderColor: COLORS.gold,
+    },
+    sourceBadgeText: {
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    sourceBadgeTextAuthentic: {
+      color: COLORS.emeraldLight,
+    },
+    sourceBadgeTextAi: {
+      color: COLORS.goldLight,
+    },
+    drawerBody: {
+      color: COLORS.textSecondary,
+    },
+    simpleInsideBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-end',
+      gap: 5,
+      marginTop: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 6.5,
+      borderRadius: 999,
+      backgroundColor: COLORS.emeraldMuted,
+      borderWidth: 1,
+      borderColor: COLORS.emerald,
+    },
+    simpleInsideBtnText: {
+      color: COLORS.emeraldLight,
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    simpleBox: {
+      marginTop: 10,
+      padding: 10,
+      borderRadius: 10,
+      backgroundColor: COLORS.emeraldMuted,
+      borderWidth: 1,
+      borderColor: COLORS.borderStrong,
+    },
+    simpleBoxHeader: {
+      fontSize: 10.5,
+      fontWeight: '800',
+      color: COLORS.emeraldLight,
+      letterSpacing: 0.6,
+      marginBottom: 5,
+    },
+  });

@@ -171,7 +171,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },

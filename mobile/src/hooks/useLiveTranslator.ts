@@ -47,12 +47,13 @@ export function useLiveTranslator({
   const [errorCode, setErrorCode] = useState<'mic_denied' | 'mic_blocked' | 'network' | 'demo_limit' | ''>('');
   const [usingFallback, setUsingFallback] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState('');
-  const [extraCards, setExtraCards] = useState<TranscriptSegment[]>([]);
+  const [historyCards, setHistoryCards] = useState<TranscriptSegment[]>([]);
   const [detectedLang, setDetectedLang] = useState<string | null>(null);
   const [retroBusy, setRetroBusy] = useState(false);
 
   const sessionIdRef = useRef('');
   const tokenRef = useRef('');
+  const liveSegmentsRef = useRef<TranscriptSegment[]>([]);
   const pubWsRef = useRef<WebSocket | null>(null);
   const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const trialBeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -81,6 +82,8 @@ export function useLiveTranslator({
     serverUrl,
     language: targetLang,
   });
+
+  liveSegmentsRef.current = liveSession.segments;
 
   const fallbackRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
@@ -169,6 +172,19 @@ export function useLiveTranslator({
       const ws = pubWsRef.current;
       pubWsRef.current = null;
 
+      // Persist finalized Soniox cards from this mic run into historyCards before clearing activeSessionId
+      if (sid && liveSegmentsRef.current.length > 0) {
+        const snapshot = liveSegmentsRef.current.map((seg) => ({
+          ...seg,
+          key: seg.key.startsWith(`${sid}_`) ? seg.key : `${sid}_${seg.key}`,
+        }));
+        setHistoryCards((prev) => {
+          const seen = new Set(prev.map((c) => c.key));
+          const additions = snapshot.filter((s) => !seen.has(s.key));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      }
+
       if (ws) {
         try {
           if (ws.readyState === WebSocket.OPEN && sid) {
@@ -229,9 +245,10 @@ export function useLiveTranslator({
                 mimeType: Platform.OS === 'android' ? 'audio/mp4' : 'audio/m4a',
               });
               if (res.transcript || res.translation) {
-                setExtraCards((prev) => [
+                setHistoryCards((prev) => [
+                  ...prev,
                   {
-                    key: `fb_${Date.now()}`,
+                    key: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                     arabic: res.transcript || '',
                     text: res.translation || '',
                     translations: { [targetLangRef.current]: res.translation || '' },
@@ -239,7 +256,6 @@ export function useLiveTranslator({
                     order: Date.now(),
                     timestamp: Date.now(),
                   },
-                  ...prev,
                 ]);
               }
             }
@@ -447,41 +463,38 @@ export function useLiveTranslator({
     }
   }, [sourceLang]);
 
-  // Apply output language change live + retro-translate existing cards without translation
+  // Apply output language change live + retro-translate history cards without translation
   useEffect(() => {
     if (activeSessionId) {
       liveSession.changeLanguage(targetLang);
     }
-    const missing = liveSession.segments.filter(
-      (s) => s.arabic && !s.translations?.[targetLang]
-    );
+    const missing = historyCards
+      .filter((s) => (s.arabic || s.text) && !s.translations?.[targetLang])
+      .slice(-12);
     if (missing.length === 0) return;
 
     let cancelled = false;
     setRetroBusy(true);
     (async () => {
-      const batch = missing.slice(-8);
       await Promise.all(
-        batch.map(async (seg) => {
+        missing.map(async (seg) => {
+          const sourceText = (seg.arabic || seg.text || '').trim();
+          if (!sourceText) return;
           try {
             const res = await translateLiveText(serverUrl, {
-              text: seg.arabic || '',
+              text: sourceText,
               sourceLang: 'auto',
               targetLang,
               refine: false,
             });
             if (!cancelled && res.translation) {
-              setExtraCards((prev) => {
-                const exists = prev.find((c) => c.key === seg.key);
-                if (exists) {
-                  return prev.map((c) =>
-                    c.key === seg.key
-                      ? { ...c, translations: { ...c.translations, [targetLang]: res.translation } }
-                      : c
-                  );
-                }
-                return prev;
-              });
+              setHistoryCards((prev) =>
+                prev.map((c) =>
+                  c.key === seg.key
+                    ? { ...c, translations: { ...(c.translations || {}), [targetLang]: res.translation } }
+                    : c
+                )
+              );
             }
           } catch {}
         })
@@ -521,7 +534,8 @@ export function useLiveTranslator({
   }, []);
 
   const addManualCard = useCallback((card: { original: string; translation: string; targetLang: string; reference?: TranscriptSegment['reference'] }) => {
-    setExtraCards((prev) => [
+    setHistoryCards((prev) => [
+      ...prev,
       {
         key: `txt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         arabic: card.original,
@@ -531,17 +545,16 @@ export function useLiveTranslator({
         order: Date.now(),
         timestamp: Date.now(),
       },
-      ...prev,
     ]);
   }, []);
 
   const clearCards = useCallback(() => {
-    setExtraCards([]);
+    setHistoryCards([]);
     setDetectedLang(null);
   }, []);
 
-  // Merge finalized Soniox stream segments (newest first) + manual typed/fallback cards
-  const allCards = [...extraCards, ...[...liveSession.segments].reverse()];
+  // Chronological stream (#1, #2, #3...) matching public/join.html
+  const allCards = [...historyCards, ...liveSession.segments];
 
   return {
     phase,

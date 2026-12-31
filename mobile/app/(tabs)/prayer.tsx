@@ -192,7 +192,7 @@ export default function PrayerScreen() {
           <Switch
             value={prayerSettings.notificationsEnabled}
             onValueChange={toggleMasterAlerts}
-            trackColor={{ false: 'COLORS.trackOff', true: COLORS.emerald }}
+            trackColor={{ false: COLORS.trackOff, true: COLORS.emerald }}
             thumbColor="#fff"
           />
         </View>
@@ -455,7 +455,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
   nextTag: { fontSize: 9.5, fontWeight: '800', color: COLORS.bg, backgroundColor: COLORS.emerald, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1.5 },
   prayerTime: { fontSize: 15.5, fontWeight: '800', color: COLORS.text, marginRight: 12 },
   bellBtn: { padding: 4 },
-  divider: { height: 1, backgroundColor: 'COLORS.fillSubtle' },
+  divider: { height: 1, backgroundColor: COLORS.fillSubtle },
   sunnahRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   sunnahBox: {
     flex: 1,
@@ -546,7 +546,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: 'COLORS.fillSubtle',
+    borderBottomColor: COLORS.fillSubtle,
   },
   cityOptionText: { fontSize: 14.5, color: COLORS.text, fontWeight: '600' },
 });

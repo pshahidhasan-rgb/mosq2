@@ -99,7 +99,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     width: 42,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'COLORS.trackOff',
+    backgroundColor: COLORS.trackOff,
     marginBottom: 14,
   },
   header: {
@@ -122,7 +122,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },

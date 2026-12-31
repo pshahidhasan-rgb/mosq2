@@ -248,7 +248,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -282,7 +282,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
   categoryTag: { fontSize: 11, fontWeight: '800', color: COLORS.emeraldLight },
   actions: { flexDirection: 'row', gap: 6 },
   actBtn: {
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 5,

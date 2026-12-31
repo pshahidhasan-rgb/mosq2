@@ -39,7 +39,7 @@ export function LanguagePickerSheet({
 
   const items = useMemo<LanguageOption[]>(() => {
     const base: LanguageOption[] = includeAuto
-      ? [{ code: 'auto', name: t('translate.autoDetect'), native: '✨ Auto', flag: '🌐' }, ...LANGUAGES]
+      ? [{ code: 'auto', name: t('translate.autoDetect'), native: '✨ Detect any language', flag: '🌐' }, ...LANGUAGES]
       : LANGUAGES;
     const q = query.trim().toLowerCase();
     if (!q) return base;
@@ -47,7 +47,8 @@ export function LanguagePickerSheet({
       (l) =>
         l.name.toLowerCase().includes(q) ||
         l.native.toLowerCase().includes(q) ||
-        l.code.toLowerCase().includes(q)
+        l.code.toLowerCase().includes(q) ||
+        (l.code === 'auto' && ('detect any'.includes(q) || 'any'.includes(q) || 'detect'.includes(q)))
     );
   }, [includeAuto, query, t]);
 

@@ -80,9 +80,9 @@ export function HalalNativeAdCard({ placement, indexSeed = 0 }: HalalNativeAdCar
 
 const makeStyles = (COLORS: Palette) => StyleSheet.create({
   card: {
-    backgroundColor: 'rgba(13, 34, 25, 0.85)',
+    backgroundColor: COLORS.card,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.18)',
+    borderColor: COLORS.border,
     borderStyle: 'dashed',
     borderRadius: 14,
     padding: 13,

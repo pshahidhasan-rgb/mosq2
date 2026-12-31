@@ -268,7 +268,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -302,7 +302,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
   ayahNumText: { fontSize: 11.5, fontWeight: '800', color: COLORS.goldLight },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actionBtn: {
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,

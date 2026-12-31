@@ -585,7 +585,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     borderColor: 'rgba(16,185,129,0.28)',
   },
   citationLabel: { fontSize: 11.5, color: COLORS.emeraldLight, fontWeight: '600' },
-  takeawayBox: { backgroundColor: 'COLORS.fillSubtle', borderRadius: 10, padding: 9, gap: 3 },
+  takeawayBox: { backgroundColor: COLORS.fillSubtle, borderRadius: 10, padding: 9, gap: 3 },
   takeawayTitle: { fontSize: 11.5, fontWeight: '800', color: COLORS.goldLight },
   takeawayItem: { fontSize: 12.5, color: COLORS.textSecondary, lineHeight: 18 },
   coachBox: { backgroundColor: COLORS.goldMuted, borderRadius: 10, padding: 9, gap: 4 },

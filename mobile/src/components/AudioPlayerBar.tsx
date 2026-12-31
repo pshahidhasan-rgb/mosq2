@@ -1,9 +1,9 @@
-import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { getLanguageOption } from '../constants/languages';
-import { useTheme, useThemedStyles } from '../context/ThemeContext';
 import type { Palette } from '../constants/palettes';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
 
 interface AudioPlayerBarProps {
   isPlaying: boolean;
@@ -15,6 +15,8 @@ interface AudioPlayerBarProps {
   onTogglePlay: () => void;
   onClearSelection: () => void;
 }
+
+const BAR_HEIGHTS = [7, 14, 18, 12, 6];
 
 export function AudioPlayerBar({
   isPlaying,
@@ -30,7 +32,27 @@ export function AudioPlayerBar({
   const styles = useThemedStyles(makeStyles);
   const langOpt = getLanguageOption(language);
 
-  let title = 'Listen to Khutbah Audio';
+  const barAnims = useRef(BAR_HEIGHTS.map(() => new Animated.Value(0.35))).current;
+
+  useEffect(() => {
+    if (isPlaying) {
+      const loops = barAnims.map((anim, i) =>
+        Animated.loop(
+          Animated.sequence([
+            Animated.delay(i * 90),
+            Animated.timing(anim, { toValue: 1, duration: 420, useNativeDriver: true }),
+            Animated.timing(anim, { toValue: 0.32, duration: 420, useNativeDriver: true }),
+          ])
+        )
+      );
+      loops.forEach((l) => l.start());
+      return () => loops.forEach((l) => l.stop());
+    }
+    barAnims.forEach((anim) => anim.setValue(0.25));
+    return undefined;
+  }, [isPlaying, barAnims]);
+
+  let title = 'Listen from Start';
   let subtitle = `Neural voice • ${langOpt.name}`;
 
   if (isLoading) {
@@ -38,33 +60,37 @@ export function AudioPlayerBar({
     subtitle = `${langOpt.name} neural voice`;
   } else if (isPlaying && currentCardNumber) {
     title = `Speaking Card #${currentCardNumber}`;
-    subtitle = `Playing live queue • ${langOpt.name}`;
+    subtitle = `Playing queue • ${langOpt.name}`;
   } else if (selectedCardNumber) {
     title = `Play from Card #${selectedCardNumber}`;
     subtitle = `Tap ▶ to start from #${selectedCardNumber} • ${langOpt.name}`;
   } else if (hasSegments) {
-    title = 'Play from Card #1';
-    subtitle = `Tap ▶ to listen • ${langOpt.name}`;
+    title = 'Listen from Start';
+    subtitle = `Tap ▶ to play all from Card #1 • ${langOpt.name}`;
   } else {
-    subtitle = `Waiting for Khutbah cards • ${langOpt.name}`;
+    subtitle = `Waiting for cards • ${langOpt.name}`;
   }
 
   return (
     <View style={styles.container}>
       <TouchableOpacity
-        style={[styles.playBtn, !hasSegments && styles.playBtnDisabled]}
+        style={[
+          styles.playBtn,
+          isPlaying && styles.playBtnActive,
+          !hasSegments && !isPlaying && styles.playBtnDisabled,
+        ]}
         onPress={onTogglePlay}
         disabled={!hasSegments && !isPlaying}
-        activeOpacity={0.8}
-        accessibilityLabel={isPlaying ? 'Pause Khutbah audio' : 'Play Khutbah audio'}
+        activeOpacity={0.82}
+        accessibilityLabel={isPlaying ? 'Pause audio playback' : 'Play audio from start'}
       >
         {isLoading ? (
-          <ActivityIndicator size="small" color={COLORS.bg} />
+          <ActivityIndicator size="small" color={COLORS.onAccent} />
         ) : (
           <Ionicons
             name={isPlaying ? 'pause' : 'play'}
-            size={20}
-            color={COLORS.bg}
+            size={21}
+            color={COLORS.onAccent}
             style={!isPlaying ? { marginLeft: 2 } : undefined}
           />
         )}
@@ -79,83 +105,108 @@ export function AudioPlayerBar({
         </Text>
       </View>
 
-      {selectedCardNumber && !isPlaying ? (
-        <TouchableOpacity style={styles.clearBtn} onPress={onClearSelection} activeOpacity={0.75}>
-          <Ionicons name="close-circle" size={18} color={COLORS.textMuted} />
-          <Text style={styles.clearText}>#{selectedCardNumber}</Text>
+      {selectedCardNumber && !isPlaying && (
+        <TouchableOpacity
+          style={styles.resetStartBtn}
+          onPress={onClearSelection}
+          activeOpacity={0.78}
+        >
+          <Text style={styles.resetStartText}>From #1</Text>
         </TouchableOpacity>
-      ) : (
-        <View style={styles.eqBadge}>
-          <Ionicons
-            name={isPlaying ? 'volume-high' : 'headset-outline'}
-            size={17}
-            color={isPlaying ? COLORS.emeraldLight : COLORS.textMuted}
-          />
-        </View>
       )}
+
+      <View style={styles.freqBars} accessibilityElementsHidden>
+        {BAR_HEIGHTS.map((h, i) => (
+          <Animated.View
+            key={i}
+            style={[
+              styles.freqBar,
+              {
+                height: h,
+                opacity: isPlaying ? 1 : 0.42,
+                transform: [{ scaleY: barAnims[i] }],
+              },
+            ]}
+          />
+        ))}
+      </View>
     </View>
   );
 }
 
-const makeStyles = (COLORS: Palette) => StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: 'rgba(13, 34, 25, 0.98)',
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  playBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.emerald,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: COLORS.emerald,
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  playBtnDisabled: {
-    opacity: 0.45,
-  },
-  meta: {
-    flex: 1,
-  },
-  title: {
-    color: COLORS.text,
-    fontSize: 14.5,
-    fontWeight: '700',
-  },
-  subtitle: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  clearBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'COLORS.fillSubtle',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  clearText: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  eqBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'COLORS.fillSubtle',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
+const makeStyles = (COLORS: Palette) =>
+  StyleSheet.create({
+    container: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+      backgroundColor: COLORS.surface,
+      borderTopWidth: 1,
+      borderTopColor: COLORS.borderStrong,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      shadowColor: COLORS.shadow,
+      shadowOpacity: 0.2,
+      shadowOffset: { width: 0, height: -4 },
+      shadowRadius: 10,
+      elevation: 6,
+    },
+    playBtn: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      backgroundColor: COLORS.emerald,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: COLORS.emerald,
+      shadowOpacity: 0.36,
+      shadowRadius: 8,
+      elevation: 4,
+    },
+    playBtnActive: {
+      backgroundColor: COLORS.gold,
+      shadowColor: COLORS.gold,
+    },
+    playBtnDisabled: {
+      opacity: 0.45,
+    },
+    meta: {
+      flex: 1,
+      minWidth: 0,
+    },
+    title: {
+      color: COLORS.text,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    subtitle: {
+      color: COLORS.textMuted,
+      fontSize: 11.5,
+      marginTop: 1.5,
+    },
+    resetStartBtn: {
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: COLORS.gold,
+      backgroundColor: COLORS.goldMuted,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    resetStartText: {
+      color: COLORS.goldLight,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    freqBars: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      height: 20,
+      paddingLeft: 2,
+    },
+    freqBar: {
+      width: 2.5,
+      borderRadius: 2,
+      backgroundColor: COLORS.emerald,
+    },
+  });

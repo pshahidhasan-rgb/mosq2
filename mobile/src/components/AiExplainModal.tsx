@@ -38,7 +38,7 @@ export function AiExplainModal({
   language,
   onClose,
 }: AiExplainModalProps) {
-  const { colors: COLORS } = useTheme();
+  const { colors: COLORS, metrics } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const [customPhrase, setCustomPhrase] = useState('');
   const [loading, setLoading] = useState(false);
@@ -139,7 +139,22 @@ export function AiExplainModal({
                 </TouchableOpacity>
               </View>
             ) : (
-              <Text style={[styles.bodyText, rtl && styles.rtlText]}>{explanation}</Text>
+              <>
+                <Text
+                  selectable
+                  allowFontScaling={false}
+                  style={[
+                    styles.bodyText,
+                    { fontSize: metrics.body, lineHeight: metrics.lineHeight },
+                    rtl && styles.rtlText,
+                  ]}
+                >
+                  {explanation}
+                </Text>
+                <Text style={styles.footnote}>
+                  AI-assisted educational explanation for understanding live points. For religious rulings, please consult a qualified scholar.
+                </Text>
+              </>
             )}
           </ScrollView>
         </Pressable>
@@ -170,7 +185,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     width: 42,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'COLORS.trackOff',
+    backgroundColor: COLORS.trackOff,
     marginBottom: 14,
   },
   header: {
@@ -193,7 +208,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -213,7 +228,7 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     color: COLORS.goldLight,
   },
   quoteBox: {
-    backgroundColor: 'COLORS.fillSubtle',
+    backgroundColor: COLORS.fillSubtle,
     borderLeftWidth: 3,
     borderLeftColor: COLORS.emerald,
     borderRadius: 8,
@@ -290,6 +305,12 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 15.5,
     lineHeight: 24,
+  },
+  footnote: {
+    marginTop: 14,
+    fontSize: 11,
+    lineHeight: 16,
+    color: COLORS.textSubtle,
   },
   rtlText: {
     writingDirection: 'rtl',
