@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LANGUAGES } from '../constants/languages';
-import { COLORS } from '../constants/theme';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { Palette } from '../constants/palettes';
 
 interface LanguageModalProps {
   visible: boolean;
@@ -20,6 +21,8 @@ interface LanguageModalProps {
 }
 
 export function LanguageModal({ visible, selectedCode, onSelect, onClose }: LanguageModalProps) {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
@@ -74,7 +77,7 @@ export function LanguageModal({ visible, selectedCode, onSelect, onClose }: Lang
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: COLORS.overlay,
@@ -96,7 +99,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'COLORS.trackOff',
     marginBottom: 14,
   },
   header: {
@@ -119,7 +122,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -12,11 +12,14 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../src/constants/theme';
+import { useTheme, useThemedStyles } from '../src/context/ThemeContext';
+import type { Palette } from '../src/constants/palettes';
 import { useApp } from '../src/context/AppContext';
 import { parseQrTarget } from '../src/utils/qrParser';
 
 export default function ScanQrScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { preferences } = useApp();
   const [permission, requestPermission] = useCameraPermissions();
@@ -206,7 +209,7 @@ export default function ScanQrScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.bg,

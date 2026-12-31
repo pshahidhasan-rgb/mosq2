@@ -20,7 +20,9 @@ import { LanguageModal } from '../../src/components/LanguageModal';
 import { ReadingOptionsModal } from '../../src/components/ReadingOptionsModal';
 import { TranscriptCard } from '../../src/components/TranscriptCard';
 import { getLanguageOption, isRtlLanguage } from '../../src/constants/languages';
-import { COLORS, FONT_SCALE } from '../../src/constants/theme';
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import type { Palette } from '../../src/constants/palettes';
+import { getTextMetrics } from '../../src/utils/textMetrics';
 import { useApp } from '../../src/context/AppContext';
 import { useKhutbahAudio } from '../../src/hooks/useKhutbahAudio';
 import { useLiveSession } from '../../src/hooks/useLiveSession';
@@ -29,6 +31,8 @@ import type { KhutbahDigest } from '../../src/types/superapp';
 import { normalizeServerUrl } from '../../src/utils/qrParser';
 
 export default function LiveSessionScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string; lang?: string; host?: string }>();
   const { preferences, updatePreferences, recordRecentMosque, saveKhutbah } = useApp();
@@ -155,7 +159,7 @@ export default function LiveSessionScreen() {
           <Text style={styles.notFoundSub}>
             This mosque broadcast may have ended or been removed. Scan a fresh QR code from the mosque display.
           </Text>
-          <TouchableOpacity style={styles.notFoundBtn} onPress={() => router.replace('/(tabs)')}>
+          <TouchableOpacity style={styles.notFoundBtn} onPress={() => router.replace('/(tabs)/prayer')}>
             <Text style={styles.notFoundBtnText}>Back to Home</Text>
           </TouchableOpacity>
         </View>
@@ -164,7 +168,7 @@ export default function LiveSessionScreen() {
   }
 
   const langOpt = getLanguageOption(language);
-  const scale = FONT_SCALE[preferences.fontSize] || FONT_SCALE.M;
+  const scale = getTextMetrics(preferences.fontSizePx);
   const rtl = isRtlLanguage(language);
 
   const badgeConfig =
@@ -314,7 +318,7 @@ export default function LiveSessionScreen() {
               segment={item}
               cardNumber={index + 1}
               language={language}
-              fontSize={preferences.fontSize}
+              fontSize={preferences.fontSizePx}
               showArabic={preferences.showArabic}
               serverUrl={serverUrl}
               isSelected={audio.selectedKey === item.key}
@@ -355,9 +359,9 @@ export default function LiveSessionScreen() {
 
       <ReadingOptionsModal
         visible={readingModalVisible}
-        fontSize={preferences.fontSize}
+        fontSizePx={preferences.fontSizePx}
         showArabic={preferences.showArabic}
-        onChangeFontSize={(size) => updatePreferences({ fontSize: size })}
+        onChangeFontSize={(size) => updatePreferences({ fontSizePx: size })}
         onToggleArabic={(val) => updatePreferences({ showArabic: val })}
         onClose={() => setReadingModalVisible(false)}
       />
@@ -381,7 +385,7 @@ export default function LiveSessionScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.bg,
@@ -400,7 +404,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -537,7 +541,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.1)',
+    borderTopColor: 'COLORS.fillStrong',
     writingDirection: 'rtl',
     textAlign: 'right',
   },

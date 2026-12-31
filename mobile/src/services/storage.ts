@@ -1,13 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEFAULT_SERVER_URL } from '../constants/theme';
 import { DEFAULT_PRAYER_SETTINGS } from '../utils/prayerTimes';
-import type { RecentMosque, SavedKhutbah, UserPreferences } from '../types/session';
+import { migratePreferences } from '../utils/prefsMigration';
+import { FONT_PX_DEFAULT } from '../utils/textMetrics';
+import type { RecentMosque, RecentRead, SavedKhutbah, UserPreferences } from '../types/session';
 import type { Entitlement, MadhhabCode, PrayerSettings } from '../types/superapp';
 
 const KEYS = {
   PREFS: 'noorpath_mobile_prefs_v1',
   RECENT_MOSQUES: 'noorpath_mobile_recent_mosques_v1',
   SAVED_KHUTBAHS: 'noorpath_mobile_saved_khutbahs_v1',
+  RECENT_READS: 'noorpath_mobile_recent_reads_v1',
   CLIENT_ID: 'noorpath_mobile_client_id_v1',
   PRAYER_SETTINGS: 'noorpath_mobile_prayer_settings_v1',
   MADHHAB: 'noorpath_mobile_madhhab_v1',
@@ -17,10 +20,16 @@ const KEYS = {
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   language: 'en',
-  fontSize: 'M',
+  uiLanguage: 'en',
+  fontSizePx: FONT_PX_DEFAULT,
+  themeMode: 'dark',
   showArabic: true,
   keepAwake: true,
   serverUrl: DEFAULT_SERVER_URL,
+  onboardingVersion: 0,
+  readingInterests: [],
+  liveInputLang: 'auto',
+  liveOutputLang: 'en',
 };
 
 export async function loadPreferences(): Promise<UserPreferences> {
@@ -28,10 +37,7 @@ export async function loadPreferences(): Promise<UserPreferences> {
     const raw = await AsyncStorage.getItem(KEYS.PREFS);
     if (!raw) return DEFAULT_PREFERENCES;
     const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_PREFERENCES,
-      ...(parsed && typeof parsed === 'object' ? parsed : {}),
-    };
+    return migratePreferences(parsed, DEFAULT_PREFERENCES) as UserPreferences;
   } catch {
     return DEFAULT_PREFERENCES;
   }
@@ -169,5 +175,21 @@ export async function loadHifzMastered(): Promise<string[]> {
 export async function saveHifzMastered(keys: string[]): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.HIFZ_PROGRESS, JSON.stringify(keys));
+  } catch {}
+}
+
+export async function loadRecentReads(): Promise<RecentRead[]> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.RECENT_READS);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function persistRecentReads(items: RecentRead[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.RECENT_READS, JSON.stringify(items.slice(0, 8)));
   } catch {}
 }

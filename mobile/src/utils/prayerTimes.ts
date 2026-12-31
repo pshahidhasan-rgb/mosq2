@@ -30,6 +30,24 @@ export const PRAYER_CITY_PRESETS: PrayerCityPreset[] = [
   { id: 'jakarta', name: 'Jakarta', country: 'Indonesia', latitude: -6.2088, longitude: 106.8456 },
   { id: 'paris', name: 'Paris', country: 'France', latitude: 48.8566, longitude: 2.3522 },
   { id: 'tashkent', name: 'Tashkent', country: 'Uzbekistan', latitude: 41.2995, longitude: 69.2401 },
+  { id: 'lahore', name: 'Lahore', country: 'Pakistan', latitude: 31.5497, longitude: 74.3436 },
+  { id: 'islamabad', name: 'Islamabad', country: 'Pakistan', latitude: 33.6844, longitude: 73.0479 },
+  { id: 'chattogram', name: 'Chattogram', country: 'Bangladesh', latitude: 22.3569, longitude: 91.7832 },
+  { id: 'sylhet', name: 'Sylhet', country: 'Bangladesh', latitude: 24.8949, longitude: 91.8687 },
+  { id: 'riyadh', name: 'Riyadh', country: 'Saudi Arabia', latitude: 24.7136, longitude: 46.6753 },
+  { id: 'jeddah', name: 'Jeddah', country: 'Saudi Arabia', latitude: 21.4858, longitude: 39.1925 },
+  { id: 'doha', name: 'Doha', country: 'Qatar', latitude: 25.2854, longitude: 51.531 },
+  { id: 'ankara', name: 'Ankara', country: 'Türkiye', latitude: 39.9334, longitude: 32.8597 },
+  { id: 'mogadishu', name: 'Mogadishu', country: 'Somalia', latitude: 2.0469, longitude: 45.3182 },
+  { id: 'berlin', name: 'Berlin', country: 'Germany', latitude: 52.52, longitude: 13.405 },
+  { id: 'amsterdam', name: 'Amsterdam', country: 'Netherlands', latitude: 52.3676, longitude: 4.9041 },
+  { id: 'sydney', name: 'Sydney', country: 'Australia', latitude: -33.8688, longitude: 151.2093 },
+  { id: 'singapore', name: 'Singapore', country: 'Singapore', latitude: 1.3521, longitude: 103.8198 },
+  { id: 'mumbai', name: 'Mumbai', country: 'India', latitude: 19.076, longitude: 72.8777 },
+  { id: 'delhi', name: 'New Delhi', country: 'India', latitude: 28.6139, longitude: 77.209 },
+  { id: 'beijing', name: 'Beijing', country: 'China', latitude: 39.9042, longitude: 116.4074 },
+  { id: 'losangeles', name: 'Los Angeles', country: 'USA', latitude: 34.0522, longitude: -118.2437 },
+  { id: 'houston', name: 'Houston', country: 'USA', latitude: 29.7604, longitude: -95.3698 },
 ];
 
 export const DEFAULT_PRAYER_SETTINGS: PrayerSettings = {
@@ -86,9 +104,16 @@ function getParams(method: PrayerMethodCode, asrMadhhab: 'standard' | 'hanafi') 
   return params;
 }
 
-export function formatTimeShort(date: Date | null): string {
+export function formatTimeShort(date: Date | null, timeZone?: string): string {
   if (!date || Number.isNaN(date.getTime())) return '--:--';
   try {
+    if (timeZone) {
+      return new Intl.DateTimeFormat([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone,
+      }).format(date);
+    }
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch {
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;

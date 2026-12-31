@@ -6,7 +6,9 @@ import {
   getLocalizedRefLabel,
   isRtlLanguage,
 } from '../constants/languages';
-import { COLORS, FONT_SCALE, type FontSizePreset } from '../constants/theme';
+import { getTextMetrics } from '../utils/textMetrics';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { Palette } from '../constants/palettes';
 import { fetchAiExplanation, fetchScriptureCommentary } from '../services/api';
 import type { CommentaryResponse, TranscriptSegment } from '../types/session';
 import { pickSegmentText } from '../utils/segmentHelpers';
@@ -16,7 +18,7 @@ interface TranscriptCardProps {
   segment: TranscriptSegment;
   cardNumber: number;
   language: string;
-  fontSize: FontSizePreset;
+  fontSize: number;
   showArabic: boolean;
   serverUrl: string;
   isSelected: boolean;
@@ -48,7 +50,9 @@ export function TranscriptCard({
   const [simpleLoading, setSimpleLoading] = useState(false);
   const [simpleText, setSimpleText] = useState('');
 
-  const scale = FONT_SCALE[fontSize] || FONT_SCALE.M;
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const scale = getTextMetrics(fontSize);
   const rtl = isRtlLanguage(language);
   const mainText = pickSegmentText(segment, language);
   const ref = segment.reference;
@@ -275,7 +279,7 @@ export function TranscriptCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   card: {
     backgroundColor: COLORS.card,
     borderWidth: 1,

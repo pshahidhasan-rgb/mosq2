@@ -193,6 +193,12 @@ export function useLiveSession({
 
   // Initial load & presence setup
   useEffect(() => {
+    if (!sessionId) {
+      clearSessionState();
+      setNotFound(false);
+      setConnectionState('connecting');
+      return;
+    }
     let active = true;
     clearSessionState();
     setNotFound(false);
@@ -242,6 +248,7 @@ export function useLiveSession({
 
   // WebSocket + Heartbeat + Fallback Poll
   useEffect(() => {
+    if (!sessionId) return;
     let cancelled = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;

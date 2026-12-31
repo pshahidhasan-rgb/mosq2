@@ -14,7 +14,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { UpgradeBannerModal } from '../../src/components/UpgradeBannerModal';
-import { COLORS } from '../../src/constants/theme';
+import { useT } from '../../src/i18n/I18nContext';
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import type { Palette } from '../../src/constants/palettes';
 import { useApp } from '../../src/context/AppContext';
 import { type ApiQuotaError, postAiDebater, postAiScholar } from '../../src/services/api';
 import { KhutbahAudioController } from '../../src/services/ttsPlayer';
@@ -54,6 +56,9 @@ function stripLightMarkdown(text: string): string {
 }
 
 export default function AiGuideScreen() {
+  const { colors: COLORS, metrics } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const { t } = useT();
   const params = useLocalSearchParams<{ tab?: string }>();
   const {
     deviceId,
@@ -228,7 +233,7 @@ export default function AiGuideScreen() {
         {/* Top Switch Header */}
         <View style={styles.header}>
           <View style={styles.headerTop}>
-            <Text style={styles.title}>NoorPath AI Guide</Text>
+            <Text style={styles.title}>{t('ai.title')}</Text>
             <View style={[styles.quotaBadge, entitlement.isPro && styles.quotaPro]}>
               <Text style={[styles.quotaText, entitlement.isPro && { color: COLORS.emeraldLight }]}>
                 {quotaLabel}
@@ -247,7 +252,7 @@ export default function AiGuideScreen() {
                 color={activeTab === 'scholar' ? COLORS.bg : COLORS.textMuted}
               />
               <Text style={[styles.segmentText, activeTab === 'scholar' && styles.segmentTextActive]}>
-                AI Scholar
+                {t('ai.tabScholar')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -260,7 +265,7 @@ export default function AiGuideScreen() {
                 color={activeTab === 'debater' ? COLORS.bg : COLORS.textMuted}
               />
               <Text style={[styles.segmentText, activeTab === 'debater' && styles.segmentTextActive]}>
-                Explore & Debate
+                {t('ai.tabDebater')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -326,7 +331,13 @@ export default function AiGuideScreen() {
                   key={msg.id}
                   style={[styles.bubble, msg.role === 'user' ? styles.userBubble : styles.aiBubble]}
                 >
-                  <Text style={msg.role === 'user' ? styles.userText : styles.aiText}>
+                  <Text
+                    allowFontScaling={false}
+                    style={[
+                      msg.role === 'user' ? styles.userText : styles.aiText,
+                      { fontSize: metrics.body, lineHeight: metrics.lineHeight },
+                    ]}
+                  >
                     {msg.role === 'assistant' ? stripLightMarkdown(msg.content) : msg.content}
                   </Text>
 
@@ -369,7 +380,13 @@ export default function AiGuideScreen() {
                   key={msg.id}
                   style={[styles.bubble, msg.role === 'user' ? styles.userBubble : styles.aiBubble]}
                 >
-                  <Text style={msg.role === 'user' ? styles.userText : styles.aiText}>
+                  <Text
+                    allowFontScaling={false}
+                    style={[
+                      msg.role === 'user' ? styles.userText : styles.aiText,
+                      { fontSize: metrics.body, lineHeight: metrics.lineHeight },
+                    ]}
+                  >
                     {msg.role === 'assistant' ? stripLightMarkdown(msg.content) : msg.content}
                   </Text>
 
@@ -492,7 +509,7 @@ export default function AiGuideScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     backgroundColor: COLORS.surface,
@@ -568,7 +585,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(16,185,129,0.28)',
   },
   citationLabel: { fontSize: 11.5, color: COLORS.emeraldLight, fontWeight: '600' },
-  takeawayBox: { backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: 10, padding: 9, gap: 3 },
+  takeawayBox: { backgroundColor: 'COLORS.fillSubtle', borderRadius: 10, padding: 9, gap: 3 },
   takeawayTitle: { fontSize: 11.5, fontWeight: '800', color: COLORS.goldLight },
   takeawayItem: { fontSize: 12.5, color: COLORS.textSecondary, lineHeight: 18 },
   coachBox: { backgroundColor: COLORS.goldMuted, borderRadius: 10, padding: 9, gap: 4 },

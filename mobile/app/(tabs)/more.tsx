@@ -3,30 +3,34 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../../src/constants/theme';
+import type { Palette } from '../../src/constants/palettes';
 import { useApp } from '../../src/context/AppContext';
-
-const TOOL_ITEMS = [
-  { route: '/tools/personal-translator', icon: 'mic-outline', title: 'Tarjam Anywhere (Live Mic)', sub: 'Translate any Khutbah, bayan or lecture with your phone mic', gold: false },
-  { route: '/tools/halal-scanner', icon: 'scan-outline', title: 'AI Halal Label Scanner', sub: 'Photo OCR, Barcode lookup & offline E-Number checker', gold: false },
-  { route: '/tools/hifz-coach', icon: 'school-outline', title: 'AI Hifz Memorization Coach', sub: 'Hide-Ayah mode, peek words & recitation accuracy tracking', gold: true },
-  { route: '/tools/zakat', icon: 'calculator-outline', title: 'Transparent Zakat Calculator', sub: 'Multi-Madhhab Nisab & step-by-step exact formula', gold: true },
-  { route: '/scan', icon: 'qr-code-outline', title: 'Scan Mosque QR Code', sub: 'Join live mosque broadcasts directly in the app', gold: false },
-  { route: '/saved', icon: 'bookmarks-outline', title: 'Saved Offline Khutbahs', sub: 'Read past sermons, references & AI digests offline', gold: false },
-  { route: '/settings', icon: 'settings-outline', title: 'App Settings & Server', sub: 'Language, font size, Arabic toggle & endpoint test', gold: false },
-];
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import { useT } from '../../src/i18n/I18nContext';
 
 export default function MoreScreen() {
   const router = useRouter();
   const { entitlement, savedKhutbahs } = useApp();
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const { t } = useT();
+
+  const toolItems = [
+    { route: '/live-mosques', icon: 'radio-outline', title: t('more.liveMosquesTitle'), sub: t('more.liveMosquesSub'), gold: false },
+    { route: '/tools/halal-scanner', icon: 'scan-outline', title: t('more.halalTitle'), sub: t('more.halalSub'), gold: false },
+    { route: '/tools/hifz-coach', icon: 'school-outline', title: t('more.hifzTitle'), sub: t('more.hifzSub'), gold: true },
+    { route: '/tools/zakat', icon: 'calculator-outline', title: t('more.zakatTitle'), sub: t('more.zakatSub'), gold: true },
+    { route: '/scan', icon: 'qr-code-outline', title: t('more.scanTitle'), sub: t('more.scanSub'), gold: false },
+    { route: '/saved', icon: 'bookmarks-outline', title: t('more.savedTitle'), sub: t('more.savedSub'), gold: false },
+    { route: '/settings', icon: 'settings-outline', title: t('more.settingsTitle'), sub: t('more.settingsSub'), gold: false },
+  ];
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>More Tools & Account</Text>
-        <Text style={styles.subtitle}>Every daily Muslim utility in one privacy-first app</Text>
+        <Text style={styles.title}>{t('more.title')}</Text>
+        <Text style={styles.subtitle}>{t('more.subtitle')}</Text>
 
-        {/* Membership Status Card */}
         <TouchableOpacity
           style={[styles.proCard, entitlement.isPro && styles.proCardActive]}
           activeOpacity={0.85}
@@ -41,20 +45,17 @@ export default function MoreScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.proTitle}>
-              {entitlement.isPro ? 'NoorPath Pro Active' : 'Upgrade to NoorPath Pro'}
+              {entitlement.isPro ? t('more.proActive') : t('more.proUpgrade')}
             </Text>
             <Text style={styles.proSub}>
-              {entitlement.isPro
-                ? `Ad-Free • ${entitlement.remaining.personalMinutesMonth} mic mins left this month`
-                : 'Remove ads • Unlimited AI Scholar, Debate & Halal Scans'}
+              {entitlement.isPro ? t('more.proActiveSub') : t('more.proUpgradeSub')}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color={COLORS.textMuted} />
         </TouchableOpacity>
 
-        {/* Tools List */}
         <View style={styles.list}>
-          {TOOL_ITEMS.map((item) => (
+          {toolItems.map((item) => (
             <TouchableOpacity
               key={item.route}
               style={styles.row}
@@ -84,55 +85,56 @@ export default function MoreScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: 15, paddingBottom: 32 },
-  title: { fontSize: 21, fontWeight: '800', color: COLORS.text },
-  subtitle: { fontSize: 12.5, color: COLORS.textMuted, marginTop: 2, marginBottom: 14 },
-  proCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(245, 158, 11, 0.45)',
-    borderRadius: 18,
-    padding: 15,
-    marginBottom: 16,
-  },
-  proCardActive: {
-    backgroundColor: COLORS.emeraldMuted,
-    borderColor: COLORS.emerald,
-  },
-  proIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    backgroundColor: 'rgba(7,21,16,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  proTitle: { fontSize: 15.5, fontWeight: '800', color: COLORS.text },
-  proSub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 17 },
-  list: { gap: 9 },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 15,
-    padding: 13,
-  },
-  rowIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: COLORS.emeraldMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowTitle: { fontSize: 14.5, fontWeight: '800', color: COLORS.text },
-  rowSub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 16.5 },
-});
+const makeStyles = (COLORS: Palette) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: COLORS.bg },
+    content: { padding: 15, paddingBottom: 32 },
+    title: { fontSize: 21, fontWeight: '800', color: COLORS.text },
+    subtitle: { fontSize: 12.5, color: COLORS.textMuted, marginTop: 2, marginBottom: 14 },
+    proCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      backgroundColor: COLORS.goldMuted,
+      borderWidth: 1.5,
+      borderColor: COLORS.gold,
+      borderRadius: 18,
+      padding: 15,
+      marginBottom: 16,
+    },
+    proCardActive: {
+      backgroundColor: COLORS.emeraldMuted,
+      borderColor: COLORS.emerald,
+    },
+    proIcon: {
+      width: 46,
+      height: 46,
+      borderRadius: 14,
+      backgroundColor: COLORS.fillSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    proTitle: { fontSize: 15.5, fontWeight: '800', color: COLORS.text },
+    proSub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 17 },
+    list: { gap: 9 },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      backgroundColor: COLORS.card,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      borderRadius: 15,
+      padding: 13,
+    },
+    rowIcon: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: COLORS.emeraldMuted,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    rowTitle: { fontSize: 14.5, fontWeight: '800', color: COLORS.text },
+    rowSub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 16.5 },
+  });

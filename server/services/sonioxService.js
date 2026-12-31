@@ -357,26 +357,33 @@ class SonioxGateManager extends EventEmitter {
     return entry ? entry.lang : 'auto';
   }
 
-  setSourceLanguage(sessionIdOrLang, maybeLang) {
-    const sid = maybeLang ? sessionIdOrLang : 'default';
-    const langCode = maybeLang || sessionIdOrLang;
-    const current = this.getSourceLanguage(sid);
+  setSourceLanguage(sessionIdOrLang, maybeLang, options = {}) {
+    const sid = maybeLang !== undefined ? sessionIdOrLang : 'default';
+    const langCode = maybeLang !== undefined ? maybeLang : sessionIdOrLang;
+    const isPersonal = Boolean(options && options.isPersonal);
+    const prevEntry = this.sessionSourceLanguages.get(sid);
+    const current = prevEntry ? prevEntry.lang : 'auto';
+    const currentPersonal = Boolean(prevEntry && prevEntry.isPersonal);
+    const effectivePersonal = isPersonal || currentPersonal;
     const target = (!langCode || langCode === 'auto') ? 'auto' : langCode;
 
-    // NO-OP GUARD: If source language is unchanged, keep active streams uninterrupted
-    if (current === target) {
+    // NO-OP GUARD: If source language and mode are unchanged, keep active streams uninterrupted
+    if (current === target && currentPersonal === effectivePersonal) {
       return;
     }
 
     if (!langCode || langCode === 'auto') {
-      this.sessionSourceLanguages.set(sid, { lang: 'auto', hints: ['ar', 'en'] });
-      console.log(`[Soniox] Source language for session "${sid}" set to: auto-detect (hints=ar,en)`);
+      // Personal Live Translate uses unconstrained auto-detect across all languages;
+      // Mosque sessions default to ['ar', 'en'] hints.
+      const hints = effectivePersonal ? [] : ['ar', 'en'];
+      this.sessionSourceLanguages.set(sid, { lang: 'auto', hints, isPersonal: effectivePersonal });
+      console.log(`[Soniox] Source language for session "${sid}" set to: auto-detect (hints=${hints.length ? hints.join(',') : 'none/all'}, personal=${effectivePersonal})`);
     } else {
       const normalised = SONIOX_LANG_MAP[langCode] || langCode;
-      // Include Arabic ('ar') as secondary hint for mosque sermons so final Arabic Du'as & Ayahs transcribe seamlessly
-      const hints = normalised === 'ar' ? ['ar'] : [normalised, 'ar'];
-      this.sessionSourceLanguages.set(sid, { lang: langCode, hints });
-      console.log(`[Soniox] Source language for session "${sid}" set to: ${normalised} (${langCode}, hints=${hints.join(',')})`);
+      // Mosque sermons keep 'ar' as secondary hint for final Du'as/Ayahs; personal sessions stay focused on chosen language
+      const hints = (effectivePersonal || normalised === 'ar') ? [normalised] : [normalised, 'ar'];
+      this.sessionSourceLanguages.set(sid, { lang: langCode, hints, isPersonal: effectivePersonal });
+      console.log(`[Soniox] Source language for session "${sid}" set to: ${normalised} (${langCode}, hints=${hints.join(',')}, personal=${effectivePersonal})`);
     }
 
     // Reconnect all active gates for this session to apply new language_hints
@@ -510,6 +517,17 @@ class SonioxGateManager extends EventEmitter {
         target_language: sonioxLang
       }
     };
+    const sourceEntry = this.sessionSourceLanguages.get(sessionId || 'default');
+    const sourceLang = sourceEntry ? sourceEntry.lang : 'auto';
+    const normSource = sourceLang === 'auto' ? 'auto' : (SONIOX_LANG_MAP[sourceLang] || sourceLang);
+    // Personal sessions with matching source & target languages run pure transcription (no 400 error)
+    if (sourceEntry && sourceEntry.isPersonal) {
+      if (normSource === 'auto') {
+        config.enable_language_identification = true;
+      } else if (normSource === sonioxLang) {
+        delete config.translation;
+      }
+    }
     const hints = this.getSourceLanguageHints(sessionId);
     if (hints && hints.length > 0) {
       config.language_hints = hints;
@@ -972,7 +990,13 @@ class SonioxGateManager extends EventEmitter {
         if (isSpecialToken(t.text)) continue;
 
         const isTr = t.translation_status === 'translation';
-        const isSameLangPassthrough = t.translation_status === 'none' && t.language && t.language === gate.lang;
+        const isTranscriptionOnly = this.sessionSourceLanguages.get(gate.sessionId)?.isPersonal &&
+          (() => {
+            const se = this.sessionSourceLanguages.get(gate.sessionId);
+            if (!se || se.lang === 'auto') return false;
+            return (SONIOX_LANG_MAP[se.lang] || se.lang) === gate.lang;
+          })();
+        const isSameLangPassthrough = (t.translation_status === 'none' && t.language && t.language === gate.lang) || isTranscriptionOnly;
         const tokenText = t.text;
         if (t.is_final) {
           // Language flip: do NOT split mid-sentence. Only flush if buffered text >= 15 chars AND already ends with sentence punctuation.

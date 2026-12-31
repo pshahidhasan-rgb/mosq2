@@ -13,7 +13,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { AiExplainModal, type AiExplainRequestTarget } from '../../../src/components/AiExplainModal';
 import { LanguageModal } from '../../../src/components/LanguageModal';
 import { getLanguageOption, isRtlLanguage } from '../../../src/constants/languages';
-import { COLORS, FONT_SCALE } from '../../../src/constants/theme';
+import { useTheme, useThemedStyles } from '../../../src/context/ThemeContext';
+import type { Palette } from '../../../src/constants/palettes';
+import { getTextMetrics } from '../../../src/utils/textMetrics';
 import { useApp } from '../../../src/context/AppContext';
 import { useKhutbahAudio } from '../../../src/hooks/useKhutbahAudio';
 import { fetchScriptureCommentary, fetchSurahDetail } from '../../../src/services/api';
@@ -21,10 +23,12 @@ import type { TranscriptSegment } from '../../../src/types/session';
 import type { QuranAyahItem, SurahSummary } from '../../../src/types/superapp';
 
 export default function SurahReaderScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { num } = useLocalSearchParams<{ num: string }>();
   const surahNum = Number(num) || 1;
-  const { preferences, updatePreferences } = useApp();
+  const { preferences, updatePreferences, recordRecentRead } = useApp();
 
   const [surah, setSurah] = useState<SurahSummary | null>(null);
   const [ayahs, setAyahs] = useState<QuranAyahItem[]>([]);
@@ -37,7 +41,7 @@ export default function SurahReaderScreen() {
 
   const langOpt = getLanguageOption(preferences.language);
   const rtl = isRtlLanguage(preferences.language);
-  const scale = FONT_SCALE[preferences.fontSize] || FONT_SCALE.M;
+  const scale = getTextMetrics(preferences.fontSizePx);
 
   const audioSegments: TranscriptSegment[] = ayahs.map((a, idx) => ({
     key: `ayah_${a.surah}_${a.ayah}`,
@@ -57,6 +61,15 @@ export default function SurahReaderScreen() {
     try {
       const res = await fetchSurahDetail(preferences.serverUrl, surahNum, preferences.language, pageNum, 40);
       setSurah(res.surah);
+      if (reset && res.surah) {
+        recordRecentRead({
+          key: `quran:${res.surah.number}`,
+          type: 'quran',
+          id: String(res.surah.number),
+          title: `${res.surah.number}. ${res.surah.localizedName || res.surah.nameEn || 'Surah'}`,
+          subtitle: res.surah.nameAr || undefined,
+        });
+      }
       setHasMore(res.hasMore);
       setPage(pageNum);
       setAyahs((prev) => (reset ? res.ayahs : [...prev, ...res.ayahs]));
@@ -239,7 +252,7 @@ export default function SurahReaderScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
@@ -255,7 +268,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -289,7 +302,7 @@ const styles = StyleSheet.create({
   ayahNumText: { fontSize: 11.5, fontWeight: '800', color: COLORS.goldLight },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actionBtn: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,

@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { isRtlLanguage } from '../constants/languages';
-import { COLORS } from '../constants/theme';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { Palette } from '../constants/palettes';
 import { fetchAiExplanation } from '../services/api';
 
 export interface AiExplainRequestTarget {
@@ -37,6 +38,8 @@ export function AiExplainModal({
   language,
   onClose,
 }: AiExplainModalProps) {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [customPhrase, setCustomPhrase] = useState('');
   const [loading, setLoading] = useState(false);
   const [explanation, setExplanation] = useState('');
@@ -145,7 +148,7 @@ export function AiExplainModal({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: COLORS.overlay,
@@ -167,7 +170,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'COLORS.trackOff',
     marginBottom: 14,
   },
   header: {
@@ -190,7 +193,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -210,7 +213,7 @@ const styles = StyleSheet.create({
     color: COLORS.goldLight,
   },
   quoteBox: {
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    backgroundColor: 'COLORS.fillSubtle',
     borderLeftWidth: 3,
     borderLeftColor: COLORS.emerald,
     borderRadius: 8,

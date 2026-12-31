@@ -1,4 +1,6 @@
-import type { FontSizePreset } from '../constants/theme';
+import type { FontSizePreset, ThemeMode } from '../constants/theme';
+
+export type { ThemeMode };
 
 export type SessionStatus = 'active' | 'paused' | 'ended';
 
@@ -68,12 +70,29 @@ export interface SavedKhutbah {
   segments: TranscriptSegment[];
 }
 
+export interface RecentRead {
+  key: string;
+  type: 'quran' | 'hadith' | 'book';
+  id: string;
+  title: string;
+  subtitle?: string;
+  openedAt: number;
+}
+
 export interface UserPreferences {
   language: string;
-  fontSize: FontSizePreset;
+  uiLanguage: string;
+  fontSizePx: number;
+  /** @deprecated kept only for migration from pre-1.2 storage */
+  fontSize?: FontSizePreset;
+  themeMode: ThemeMode;
   showArabic: boolean;
   keepAwake: boolean;
   serverUrl: string;
+  onboardingVersion: number;
+  readingInterests: string[];
+  liveInputLang: string;
+  liveOutputLang: string;
 }
 
 export interface ParsedQrTarget {

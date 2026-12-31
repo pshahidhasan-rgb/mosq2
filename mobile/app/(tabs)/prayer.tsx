@@ -12,7 +12,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../../src/constants/theme';
+import { useRouter } from 'expo-router';
+import { LocationPickerModal } from '../../src/components/LocationPickerModal';
+import { useT } from '../../src/i18n/I18nContext';
+import { fetchGeoReverse, requestGpsLocation } from '../../src/services/location';
+import { suggestPrayerMethodForCountry } from '../../src/utils/prayerMethodForCountry';
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import type { Palette } from '../../src/constants/palettes';
 import { useApp } from '../../src/context/AppContext';
 import { requestAndSchedulePrayerAlerts } from '../../src/services/notifications';
 import type { PrayerKey, PrayerMethodCode } from '../../src/types/superapp';
@@ -29,7 +35,11 @@ const SALAH_KEYS: PrayerKey[] = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
 const METHODS: PrayerMethodCode[] = ['MWL', 'ISNA', 'UmmAlQura', 'Karachi', 'Egyptian', 'Turkey'];
 
 export default function PrayerScreen() {
-  const { prayerSettings, updatePrayerSettings, madhhab } = useApp();
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const { prayerSettings, updatePrayerSettings, madhhab, preferences } = useApp();
+  const router = useRouter();
+  const { t } = useT();
   const [cityModalOpen, setCityModalOpen] = useState(false);
   const [alertStatus, setAlertStatus] = useState('');
   const [heading, setHeading] = useState<number | null>(null);
@@ -66,30 +76,26 @@ export default function PrayerScreen() {
   );
 
   const handleUseGps = async () => {
-    if (Platform.OS === 'web') {
-      setAlertStatus('GPS works on iPhone/Android. Pick any city preset below for web preview.');
-      return;
-    }
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const Location = require('expo-location');
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setAlertStatus('Location permission denied — pick a city preset manually.');
-        return;
-      }
-      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const patch = {
-        cityName: 'Current GPS Location',
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-        homeLatitude: prayerSettings.homeLatitude ?? pos.coords.latitude,
-        homeLongitude: prayerSettings.homeLongitude ?? pos.coords.longitude,
-      };
-      await updatePrayerSettings(patch);
-      setAlertStatus('Prayer times updated locally on your device (never sent to ad brokers).');
-    } catch {
-      setAlertStatus('Could not read GPS location. Select a city preset below.');
+    const res = await requestGpsLocation();
+    if (res.status === 'granted' && res.coords) {
+      const place = await fetchGeoReverse(preferences.serverUrl, res.coords.latitude, res.coords.longitude, preferences.uiLanguage);
+      const cityLabel = [place.name, place.country].filter(Boolean).join(', ') || place.name;
+      await updatePrayerSettings({
+        cityName: cityLabel,
+        latitude: res.coords.latitude,
+        longitude: res.coords.longitude,
+        timezone: place.timezone,
+        countryCode: place.countryCode,
+        method: suggestPrayerMethodForCountry(place.countryCode),
+        homeLatitude: prayerSettings.homeLatitude ?? res.coords.latitude,
+        homeLongitude: prayerSettings.homeLongitude ?? res.coords.longitude,
+      });
+      setAlertStatus(t('prayer.gpsUpdated'));
+    } else if (res.status === 'denied' || res.status === 'blocked') {
+      setAlertStatus(t('prayer.gpsDenied'));
+      setCityModalOpen(true);
+    } else {
+      setAlertStatus(t('prayer.gpsError'));
     }
   };
 
@@ -124,16 +130,25 @@ export default function PrayerScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.title}>Prayer Times</Text>
-            <Text style={styles.subtitle}>{day.hijriDateText} • 100% Offline Math</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title}>{t('prayer.title')}</Text>
+            <Text style={styles.subtitle}>{day.hijriDateText} • {t('prayer.offlineNote')}</Text>
           </View>
-          <TouchableOpacity style={styles.cityBtn} onPress={() => setCityModalOpen(true)}>
-            <Ionicons name="location-outline" size={14} color={COLORS.emeraldLight} />
-            <Text style={styles.cityBtnText} numberOfLines={1}>
-              {prayerSettings.cityName.split(',')[0]}
-            </Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TouchableOpacity style={styles.cityBtn} onPress={() => setCityModalOpen(true)}>
+              <Ionicons name="location-outline" size={14} color={COLORS.emeraldLight} />
+              <Text style={styles.cityBtnText} numberOfLines={1}>
+                {prayerSettings.cityName.split(',')[0]}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.cityBtn}
+              onPress={() => router.push('/settings')}
+              accessibilityLabel={t('settings.title')}
+            >
+              <Ionicons name="settings-outline" size={16} color={COLORS.emeraldLight} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Next Prayer Hero Card */}
@@ -148,7 +163,7 @@ export default function PrayerScreen() {
           <View style={styles.heroMain}>
             <View>
               <Text style={styles.heroPrayer}>{PRAYER_LABELS[day.nextPrayer]}</Text>
-              <Text style={styles.heroTime}>{formatTimeShort(day.nextPrayerTime)}</Text>
+              <Text style={styles.heroTime}>{formatTimeShort(day.nextPrayerTime, prayerSettings.timezone)}</Text>
             </View>
             <View style={styles.countdownBox}>
               <Text style={styles.countdownSub}>Starts in</Text>
@@ -177,7 +192,7 @@ export default function PrayerScreen() {
           <Switch
             value={prayerSettings.notificationsEnabled}
             onValueChange={toggleMasterAlerts}
-            trackColor={{ false: 'rgba(255,255,255,0.2)', true: COLORS.emerald }}
+            trackColor={{ false: 'COLORS.trackOff', true: COLORS.emerald }}
             thumbColor="#fff"
           />
         </View>
@@ -225,7 +240,7 @@ export default function PrayerScreen() {
                     {isNext && <Text style={styles.nextTag}>NEXT</Text>}
                   </View>
                   <Text style={[styles.prayerTime, isNext && { color: COLORS.emeraldLight }]}>
-                    {formatTimeShort(day[key])}
+                    {formatTimeShort(day[key], prayerSettings.timezone)}
                   </Text>
                   <TouchableOpacity
                     onPress={() => toggleSingleAlert(key, !prayerSettings.alerts[key])}
@@ -329,59 +344,31 @@ export default function PrayerScreen() {
         </View>
       </ScrollView>
 
-      {/* City Picker Modal */}
-      <Modal visible={cityModalOpen} transparent animationType="slide" onRequestClose={() => setCityModalOpen(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setCityModalOpen(false)}>
-          <Pressable style={styles.modalSheet} onPress={() => {}}>
-            <View style={styles.modalHead}>
-              <Text style={styles.modalTitle}>Select Prayer Location</Text>
-              <TouchableOpacity onPress={() => setCityModalOpen(false)}>
-                <Ionicons name="close" size={22} color={COLORS.text} />
-              </TouchableOpacity>
-            </View>
-            <TouchableOpacity
-              style={styles.gpsBtn}
-              onPress={() => {
-                setCityModalOpen(false);
-                handleUseGps();
-              }}
-            >
-              <Ionicons name="locate" size={18} color={COLORS.bg} />
-              <Text style={styles.gpsBtnText}>Use Current GPS (100% On-Device)</Text>
-            </TouchableOpacity>
-            <ScrollView style={{ maxHeight: 360 }}>
-              {PRAYER_CITY_PRESETS.map((city) => (
-                <TouchableOpacity
-                  key={city.id}
-                  style={styles.cityOption}
-                  onPress={() => {
-                    updatePrayerSettings({
-                      cityName: `${city.name}, ${city.country}`,
-                      latitude: city.latitude,
-                      longitude: city.longitude,
-                      homeLatitude: prayerSettings.homeLatitude ?? city.latitude,
-                      homeLongitude: prayerSettings.homeLongitude ?? city.longitude,
-                    });
-                    setCityModalOpen(false);
-                  }}
-                >
-                  <Text style={styles.cityOptionText}>
-                    {city.name}, {city.country}
-                  </Text>
-                  {prayerSettings.cityName.startsWith(city.name) && (
-                    <Ionicons name="checkmark-circle" size={18} color={COLORS.emeraldLight} />
-                  )}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <LocationPickerModal
+        visible={cityModalOpen}
+        serverUrl={preferences.serverUrl}
+        language={preferences.uiLanguage}
+        initialLatitude={prayerSettings.latitude}
+        initialLongitude={prayerSettings.longitude}
+        onSelect={(loc) => {
+          updatePrayerSettings({
+            cityName: loc.cityName,
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+            timezone: loc.timezone,
+            countryCode: loc.countryCode,
+            ...(loc.suggestedMethod ? { method: loc.suggestedMethod } : {}),
+            homeLatitude: prayerSettings.homeLatitude ?? loc.latitude,
+            homeLongitude: prayerSettings.homeLongitude ?? loc.longitude,
+          });
+        }}
+        onClose={() => setCityModalOpen(false)}
+      />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   content: { padding: 15, paddingBottom: 32 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
@@ -468,7 +455,7 @@ const styles = StyleSheet.create({
   nextTag: { fontSize: 9.5, fontWeight: '800', color: COLORS.bg, backgroundColor: COLORS.emerald, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1.5 },
   prayerTime: { fontSize: 15.5, fontWeight: '800', color: COLORS.text, marginRight: 12 },
   bellBtn: { padding: 4 },
-  divider: { height: 1, backgroundColor: 'rgba(255,255,255,0.08)' },
+  divider: { height: 1, backgroundColor: 'COLORS.fillSubtle' },
   sunnahRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   sunnahBox: {
     flex: 1,
@@ -559,7 +546,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.06)',
+    borderBottomColor: 'COLORS.fillSubtle',
   },
   cityOptionText: { fontSize: 14.5, color: COLORS.text, fontWeight: '600' },
 });

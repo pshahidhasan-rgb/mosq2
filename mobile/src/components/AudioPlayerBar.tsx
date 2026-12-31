@@ -2,7 +2,8 @@ import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { getLanguageOption } from '../constants/languages';
-import { COLORS } from '../constants/theme';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { Palette } from '../constants/palettes';
 
 interface AudioPlayerBarProps {
   isPlaying: boolean;
@@ -25,6 +26,8 @@ export function AudioPlayerBar({
   onTogglePlay,
   onClearSelection,
 }: AudioPlayerBarProps) {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const langOpt = getLanguageOption(language);
 
   let title = 'Listen to Khutbah Audio';
@@ -94,7 +97,7 @@ export function AudioPlayerBar({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -137,7 +140,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'COLORS.fillSubtle',
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
@@ -151,7 +154,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },

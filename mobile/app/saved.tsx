@@ -4,11 +4,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { getLanguageOption } from '../src/constants/languages';
-import { COLORS } from '../src/constants/theme';
+import { useTheme, useThemedStyles } from '../src/context/ThemeContext';
+import type { Palette } from '../src/constants/palettes';
 import { useApp } from '../src/context/AppContext';
 import { formatSavedDate } from '../src/utils/segmentHelpers';
 
 export default function SavedScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { savedKhutbahs, deleteSavedKhutbah } = useApp();
 
@@ -101,7 +104,7 @@ export default function SavedScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.bg,

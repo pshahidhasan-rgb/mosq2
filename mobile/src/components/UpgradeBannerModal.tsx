@@ -2,7 +2,8 @@ import React from 'react';
 import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../constants/theme';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { Palette } from '../constants/palettes';
 
 interface UpgradeBannerModalProps {
   visible: boolean;
@@ -11,6 +12,8 @@ interface UpgradeBannerModalProps {
 }
 
 export function UpgradeBannerModal({ visible, message, onClose }: UpgradeBannerModalProps) {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -39,7 +42,7 @@ export function UpgradeBannerModal({ visible, message, onClose }: UpgradeBannerM
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: COLORS.overlay,

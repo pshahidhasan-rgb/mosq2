@@ -10,7 +10,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../../src/constants/theme';
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import type { Palette } from '../../src/constants/palettes';
 import { useApp } from '../../src/context/AppContext';
 import { fetchSurahDetail } from '../../src/services/api';
 import { loadHifzMastered, saveHifzMastered } from '../../src/services/storage';
@@ -27,6 +28,8 @@ const QUICK_SURAHS = [
 ];
 
 export default function HifzCoachScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ surah?: string }>();
   const { preferences } = useApp();
@@ -178,7 +181,7 @@ export default function HifzCoachScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
@@ -194,7 +197,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -262,7 +265,7 @@ const styles = StyleSheet.create({
   },
   peekText: { color: COLORS.emeraldLight, fontSize: 12.5, fontWeight: '800' },
   revealBtn: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 9,

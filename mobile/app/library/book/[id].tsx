@@ -12,7 +12,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AiExplainModal, type AiExplainRequestTarget } from '../../../src/components/AiExplainModal';
 import { HalalNativeAdCard } from '../../../src/components/HalalNativeAdCard';
-import { COLORS } from '../../../src/constants/theme';
+import { useTheme, useThemedStyles } from '../../../src/context/ThemeContext';
+import type { Palette } from '../../../src/constants/palettes';
 import { useApp } from '../../../src/context/AppContext';
 import { useKhutbahAudio } from '../../../src/hooks/useKhutbahAudio';
 import { fetchCuratedBook } from '../../../src/services/api';
@@ -28,9 +29,11 @@ const MADHHABS: Array<{ id: MadhhabCode; label: string }> = [
 ];
 
 export default function CuratedBookReaderScreen() {
+  const { colors: COLORS, metrics } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { preferences, madhhab, updateMadhhab } = useApp();
+  const { preferences, madhhab, updateMadhhab, recordRecentRead } = useApp();
 
   const [book, setBook] = useState<CuratedBook | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,9 +43,21 @@ export default function CuratedBookReaderScreen() {
   useEffect(() => {
     setLoading(true);
     fetchCuratedBook(preferences.serverUrl, String(id || ''))
-      .then((b) => setBook(b))
+      .then((b) => {
+        setBook(b);
+        if (b) {
+          recordRecentRead({
+            key: `book:${b.id}`,
+            type: 'book',
+            id: b.id,
+            title: b.title,
+            subtitle: b.subtitle || b.badge,
+          });
+        }
+      })
       .catch(() => setBook(null))
       .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, preferences.serverUrl]);
 
   const categories = book
@@ -155,15 +170,41 @@ export default function CuratedBookReaderScreen() {
                   </View>
 
                   <Text style={styles.chTitle}>{ch.title}</Text>
-                  {!!ch.arabic && <Text style={styles.arText}>{ch.arabic}</Text>}
-                  <Text style={styles.bodyText}>{ch.body}</Text>
+                  {!!ch.arabic && (
+                    <Text
+                      allowFontScaling={false}
+                      style={[
+                        styles.arText,
+                        { fontSize: metrics.arabic, lineHeight: metrics.arabicLineHeight },
+                      ]}
+                    >
+                      {ch.arabic}
+                    </Text>
+                  )}
+                  <Text
+                    allowFontScaling={false}
+                    style={[
+                      styles.bodyText,
+                      { fontSize: metrics.body, lineHeight: metrics.lineHeight },
+                    ]}
+                  >
+                    {ch.body}
+                  </Text>
 
                   {!!madhhabNote && (
                     <View style={styles.madhhabBox}>
                       <Text style={styles.madhhabTitle}>
                         {MADHHABS.find((m) => m.id === madhhab)?.label || 'Scholarly'} Note
                       </Text>
-                      <Text style={styles.madhhabBody}>{madhhabNote}</Text>
+                      <Text
+                        allowFontScaling={false}
+                        style={[
+                          styles.madhhabBody,
+                          { fontSize: Math.max(11, metrics.body - 1), lineHeight: Math.round(metrics.lineHeight * 0.94) },
+                        ]}
+                      >
+                        {madhhabNote}
+                      </Text>
                     </View>
                   )}
 
@@ -191,7 +232,7 @@ export default function CuratedBookReaderScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
@@ -207,7 +248,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -241,7 +282,7 @@ const styles = StyleSheet.create({
   categoryTag: { fontSize: 11, fontWeight: '800', color: COLORS.emeraldLight },
   actions: { flexDirection: 'row', gap: 6 },
   actBtn: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 5,

@@ -1,23 +1,26 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS } from '../../src/constants/theme';
+import { useTheme } from '../../src/context/ThemeContext';
+import { useT } from '../../src/i18n/I18nContext';
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const { t } = useT();
   const bottomPad = Math.max(insets.bottom, Platform.OS === 'ios' ? 8 : 10);
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: COLORS.emeraldLight,
-        tabBarInactiveTintColor: COLORS.textMuted,
+        tabBarActiveTintColor: colors.emeraldLight,
+        tabBarInactiveTintColor: colors.textMuted,
         tabBarStyle: {
-          backgroundColor: COLORS.surface,
-          borderTopColor: COLORS.border,
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
           borderTopWidth: 1,
           height: 58 + bottomPad,
           paddingTop: 6,
@@ -30,27 +33,14 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ focused }) => (
-            <Ionicons
-              name={focused ? 'home' : 'home-outline'}
-              size={21}
-              color={focused ? COLORS.emeraldLight : COLORS.textMuted}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
         name="prayer"
         options={{
-          title: 'Prayer',
+          title: t('tabs.prayer'),
           tabBarIcon: ({ focused }) => (
             <Ionicons
               name={focused ? 'time' : 'time-outline'}
               size={21}
-              color={focused ? COLORS.emeraldLight : COLORS.textMuted}
+              color={focused ? colors.emeraldLight : colors.textMuted}
             />
           ),
         }}
@@ -58,12 +48,25 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="library"
         options={{
-          title: 'Library',
+          title: t('tabs.library'),
           tabBarIcon: ({ focused }) => (
             <Ionicons
               name={focused ? 'book' : 'book-outline'}
               size={21}
-              color={focused ? COLORS.emeraldLight : COLORS.textMuted}
+              color={focused ? colors.emeraldLight : colors.textMuted}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="translate"
+        options={{
+          title: t('tabs.translate'),
+          tabBarIcon: ({ focused }) => (
+            <Ionicons
+              name={focused ? 'mic' : 'mic-outline'}
+              size={22}
+              color={focused ? colors.emeraldLight : colors.textMuted}
             />
           ),
         }}
@@ -71,12 +74,12 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="ai"
         options={{
-          title: 'AI Guide',
+          title: t('tabs.ai'),
           tabBarIcon: ({ focused }) => (
             <Ionicons
               name={focused ? 'sparkles' : 'sparkles-outline'}
               size={21}
-              color={focused ? COLORS.emeraldLight : COLORS.textMuted}
+              color={focused ? colors.emeraldLight : colors.textMuted}
             />
           ),
         }}
@@ -84,12 +87,12 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="more"
         options={{
-          title: 'More',
+          title: t('tabs.more'),
           tabBarIcon: ({ focused }) => (
             <Ionicons
               name={focused ? 'grid' : 'grid-outline'}
               size={21}
-              color={focused ? COLORS.emeraldLight : COLORS.textMuted}
+              color={focused ? colors.emeraldLight : colors.textMuted}
             />
           ),
         }}

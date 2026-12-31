@@ -21,6 +21,8 @@ export interface PrayerSettings {
   alerts: Record<PrayerKey, boolean>;
   homeLatitude?: number;
   homeLongitude?: number;
+  timezone?: string;
+  countryCode?: string;
 }
 
 export interface ComputedPrayerDay {

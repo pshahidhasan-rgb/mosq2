@@ -12,7 +12,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { HalalNativeAdCard } from '../../src/components/HalalNativeAdCard';
-import { COLORS } from '../../src/constants/theme';
+import { useT } from '../../src/i18n/I18nContext';
+import { buildSuggestions, reorderShelvesByInterests } from '../../src/utils/recommendations';
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import type { Palette } from '../../src/constants/palettes';
 import { useApp } from '../../src/context/AppContext';
 import { fetchLibraryCatalog, searchIslamicLibrary } from '../../src/services/api';
 import type {
@@ -32,8 +35,11 @@ const SEARCH_GENRES = [
 ];
 
 export default function LibraryScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
-  const { preferences } = useApp();
+  const { preferences, madhhab, recentReads } = useApp();
+  const { t } = useT();
 
   const [shelves, setShelves] = useState<LibraryShelf[]>([]);
   const [tracks, setTracks] = useState<LearningTrack[]>([]);
@@ -100,13 +106,57 @@ export default function LibraryScreen() {
     }
   };
 
+  const orderedShelves = reorderShelvesByInterests(shelves, preferences.readingInterests);
+  const suggestedItems = buildSuggestions(shelves, preferences.readingInterests, madhhab, 6);
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Islamic Library</Text>
-        <Text style={styles.subtitle}>
-          Ordered in classic scholarly sequence — start at the foundation, grow with clarity.
-        </Text>
+        <Text style={styles.title}>{t('library.title')}</Text>
+        <Text style={styles.subtitle}>{t('library.subtitle')}</Text>
+
+        {suggestedItems.length > 0 && (
+          <View style={{ marginBottom: 14 }}>
+            <Text style={styles.sectionHeader}>✨ {t('library.suggestedTitle')}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackRow}>
+              {suggestedItems.map((it) => (
+                <TouchableOpacity
+                  key={`sug_${it.type}_${it.id}`}
+                  style={styles.trackCard}
+                  activeOpacity={0.85}
+                  onPress={() => openShelfItem(it as LibraryShelfItem)}
+                >
+                  <Text style={styles.trackSteps}>{it.badge}</Text>
+                  <Text style={styles.trackTitle} numberOfLines={1}>{it.title}</Text>
+                  <Text style={styles.trackSub} numberOfLines={2}>{it.subtitle}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {recentReads.length > 0 && (
+          <View style={{ marginBottom: 14 }}>
+            <Text style={styles.sectionHeader}>{t('library.continueTitle')}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackRow}>
+              {recentReads.slice(0, 5).map((rr) => (
+                <TouchableOpacity
+                  key={rr.key}
+                  style={styles.trackCard}
+                  onPress={() => {
+                    if (rr.type === 'quran') router.push({ pathname: '/library/surah/[num]', params: { num: rr.id } });
+                    else if (rr.type === 'hadith') router.push({ pathname: '/library/hadith/[book]', params: { book: rr.id } });
+                    else router.push({ pathname: '/library/book/[id]', params: { id: rr.id } });
+                  }}
+                >
+                  <Text style={styles.trackSteps}>{rr.type.toUpperCase()}</Text>
+                  <Text style={styles.trackTitle} numberOfLines={1}>{rr.title}</Text>
+                  {!!rr.subtitle && <Text style={styles.trackSub} numberOfLines={1}>{rr.subtitle}</Text>}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        )}
 
         {/* Unified Search Bar */}
         <View style={styles.searchCard}>
@@ -233,7 +283,7 @@ export default function LibraryScreen() {
             </ScrollView>
 
             {/* All 7 Ordered Scholarly Shelves */}
-            {shelves.map((shelf, sIdx) => (
+            {orderedShelves.map((shelf, sIdx) => (
               <View key={shelf.id} style={styles.shelfSection}>
                 <View style={styles.shelfHead}>
                   <Text style={styles.shelfOrder}>#{shelf.order}</Text>
@@ -295,7 +345,7 @@ export default function LibraryScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   content: { padding: 15, paddingBottom: 32 },
   title: { fontSize: 21, fontWeight: '800', color: COLORS.text },

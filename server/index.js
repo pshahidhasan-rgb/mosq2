@@ -22,6 +22,7 @@ const { ScriptureCommentaryService } = require('./services/scriptureCommentarySe
 const { LlmGateway } = require('./services/llmGateway');
 const { SubscriptionService } = require('./services/subscriptionService');
 const { AffiliateService } = require('./services/affiliateService');
+const { GeoService } = require('./services/geoService');
 const { IslamicLibraryService } = require('./services/islamicLibraryService');
 const { IslamicAiService } = require('./services/islamicAiService');
 const authService = require('./services/authService');
@@ -141,6 +142,7 @@ const scriptureCommentary = new ScriptureCommentaryService({
 const llmGateway = new LlmGateway();
 const subscriptionService = new SubscriptionService();
 const affiliateService = new AffiliateService();
+const geoService = new GeoService();
 const islamicLibrary = new IslamicLibraryService({ translationService });
 const islamicAi = new IslamicAiService({ llmGateway, islamicLibraryService: islamicLibrary });
 const sonioxService = require('./services/sonioxService');
@@ -325,22 +327,22 @@ sttService.on('translation', async (data) => {
 // ---------------------------------------------------------------------------
 // Helper to get active or most recent session for TV auto-discovery
 function getActiveOrLatestSession() {
-  const allSessions = sessionManager.getAllActiveSessions();
-  // 1. Look for any active session
+  const allSessions = sessionManager.getAllActiveSessions().filter((s) => !s.isPersonal && !s.isTemporary);
+  // 1. Look for any active mosque session
   const liveSession = allSessions.find(s => s.status === 'active');
   if (liveSession) return liveSession;
 
-  // 2. Look for session matching activeLiveSessionId
+  // 2. Look for session matching activeLiveSessionId (never personal/temporary)
   if (activeLiveSessionId) {
     const tracked = sessionManager.getSession(activeLiveSessionId);
-    if (tracked) return tracked;
+    if (tracked && !tracked.isPersonal && !tracked.isTemporary) return tracked;
   }
 
-  // 3. Look for paused session
+  // 3. Look for paused mosque session
   const pausedSession = allSessions.find(s => s.status === 'paused');
   if (pausedSession) return pausedSession;
 
-  // 4. Return the most recently updated or created session
+  // 4. Return the most recently updated or created mosque session
   if (allSessions.length > 0) {
     return allSessions[allSessions.length - 1];
   }
@@ -1159,7 +1161,9 @@ app.get('/api/status', (req, res) => {
       geminiModel: llmGateway.geminiKey ? llmGateway.geminiModel : null,
       libraryReady: true,
       superAppEndpoints: true,
-      affiliateSystem: true
+      affiliateSystem: true,
+      liveTranslatePersonal: true,
+      geoProxy: true
     },
     sonioxGates: sonioxService.getStatus(),
     latency: latencyMetrics.getSummary(),
@@ -2155,26 +2159,193 @@ app.post('/api/ai/khutbah-digest', async (req, res) => {
   }
 });
 
-// "Tarjam Anywhere" Personal Phone-Mic Translation Clip Endpoint (metered minutes)
+// ═══════════════════════════════════════════════════════════════════════
+// GEOCODING PROXY (Free Key-Less Search & Reverse Geocode for Map Picker)
+// ═══════════════════════════════════════════════════════════════════════
+
+app.get('/api/geo/search', async (req, res) => {
+  if (!allowScriptureRequest(req, 60)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const lang = typeof req.query.lang === 'string' ? req.query.lang : 'en';
+  try {
+    const out = await geoService.searchPlaces(q, lang);
+    return res.json({ success: true, ...out });
+  } catch (err) {
+    return res.status(400).json({ success: false, results: [], error: err.message || 'Invalid search query' });
+  }
+});
+
+app.get('/api/geo/reverse', async (req, res) => {
+  if (!allowScriptureRequest(req, 60)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+  const lat = req.query.lat;
+  const lon = req.query.lon ?? req.query.lng;
+  const lang = typeof req.query.lang === 'string' ? req.query.lang : 'en';
+  try {
+    const place = await geoService.reverseGeocode(lat, lon, lang);
+    return res.json({ success: true, place });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message || 'Invalid coordinates' });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// REAL-TIME PERSONAL LIVE TRANSLATE (Soniox Streaming + Instant Text)
+// ═══════════════════════════════════════════════════════════════════════
+
+const textTranslateCache = new Map();
+const TEXT_TRANSLATE_CACHE_MAX = 1000;
+
+app.post('/api/mobile/live/start', async (req, res) => {
+  if (!allowScriptureRequest(req, 30)) {
+    return res.status(429).json({ success: false, error: 'Too many requests. Please slow down.' });
+  }
+  const body = req.body || {};
+  const deviceId = String(body.deviceId || 'anonymous').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'anonymous';
+  const sourceLang = typeof body.sourceLang === 'string' && body.sourceLang.trim() ? body.sourceLang.trim() : 'auto';
+  const targetLang = typeof body.targetLang === 'string' && body.targetLang.trim() ? body.targetLang.trim() : 'en';
+  const demo = Boolean(body.demo);
+
+  try {
+    // Enforce max 1 active personal session per device
+    for (const [id, sess] of Array.from(sessionManager.sessions.entries())) {
+      if (sess.isPersonal && sess.ownerDeviceId === deviceId) {
+        destroyTrialSession(id, 'replaced-by-new-personal-live');
+      }
+    }
+
+    const sessionId = `pl-${crypto.randomBytes(4).toString('hex')}`;
+    const protocol = req.headers['x-forwarded-proto'] || req.protocol;
+    const hostUrl = `${protocol}://${req.get('host')}`;
+
+    const session = await sessionManager.createSession({
+      sessionId,
+      mosqueName: demo ? 'NoorPath Voice Preview' : 'NoorPath Live Translate',
+      primaryLanguage: targetLang,
+      hostUrl,
+      isTemporary: true
+    });
+    session.isPersonal = true;
+    session.ownerDeviceId = deviceId;
+    session.demo = demo;
+    session.sourceLanguage = sourceLang;
+
+    // Start directly WITHOUT closing existing Mosque sessions
+    sessionManager.startSession(session.id);
+
+    if (sonioxService.isConfigured()) {
+      sonioxService.setSourceLanguage(session.id, sourceLang, { isPersonal: true });
+    }
+
+    const token = authService.issueTrialToken(session.id);
+    const entitlement = subscriptionService.getEntitlement(deviceId);
+
+    return res.json({
+      success: true,
+      sessionId: session.id,
+      token,
+      wsPath: '/ws',
+      sourceLang,
+      targetLang,
+      demo,
+      sonioxConfigured: sonioxService.isConfigured(),
+      entitlement
+    });
+  } catch (err) {
+    console.error('[PersonalLive] Start failed:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to start live translation session' });
+  }
+});
+
+app.post('/api/translate/text', async (req, res) => {
+  if (!allowScriptureRequest(req, 120)) {
+    return res.status(429).json({ success: false, error: 'Too many requests. Please slow down.' });
+  }
+  const body = req.body || {};
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text) {
+    return res.status(400).json({ success: false, error: 'Text is required.' });
+  }
+  if (text.length > 1500) {
+    return res.status(400).json({ success: false, error: 'Text must be 1,500 characters or fewer.' });
+  }
+  const sourceLang = typeof body.sourceLang === 'string' && body.sourceLang.trim() ? body.sourceLang.trim() : 'auto';
+  const targetLang = typeof body.targetLang === 'string' && body.targetLang.trim() ? body.targetLang.trim() : 'en';
+  const refine = Boolean(body.refine);
+
+  const hash = crypto.createHash('sha1').update(text).digest('hex').slice(0, 16);
+  const cacheKey = `${sourceLang}|${targetLang}|${refine ? 'ref' : 'fast'}|${hash}`;
+  if (textTranslateCache.has(cacheKey)) {
+    return res.json({ success: true, ...textTranslateCache.get(cacheKey), cached: true });
+  }
+
+  try {
+    const fast = await translationService.translateAny(text, targetLang, sourceLang);
+    let finalTranslation = fast.translation;
+    let quality = 'fast';
+    let detectedLang = fast.detectedLang || null;
+
+    if (refine && sourceLang !== targetLang && text.length >= 4 && !(sourceLang === 'auto' && detectedLang && detectedLang.toLowerCase().split('-')[0] === targetLang.toLowerCase().split('-')[0])) {
+      if (llmGateway.isConfigured()) {
+        try {
+          const llmRes = await llmGateway.chat({
+            systemPrompt: `You are a professional translator specializing in everyday speech and Islamic content (Khutbah, Qur'an, Hadith, Du'a). Translate faithfully into language code "${targetLang}". Preserve Islamic terms accurately. Output ONLY the translated text with zero explanations or quotes.`,
+            messages: [{ role: 'user', content: text }],
+            temperature: 0.15,
+            maxTokens: 600,
+            timeoutMs: 6000
+          });
+          if (llmRes && llmRes.text && llmRes.text.trim()) {
+            finalTranslation = llmRes.text.trim().replace(/^["']|["']$/g, '');
+            quality = 'refined';
+          }
+        } catch (_) {
+          // Keep fast translation on LLM timeout/failure
+        }
+      }
+    }
+
+    let reference = null;
+    if (refine) {
+      try {
+        reference = await scriptureDetector.detect({
+          arabicText: /[\u0600-\u06FF]/.test(text) ? text : '',
+          englishText: targetLang === 'en' ? finalTranslation : text
+        });
+      } catch (_) {}
+    }
+
+    const result = {
+      translation: finalTranslation,
+      detectedLang,
+      quality,
+      reference
+    };
+    textTranslateCache.set(cacheKey, result);
+    while (textTranslateCache.size > TEXT_TRANSLATE_CACHE_MAX) {
+      const oldest = textTranslateCache.keys().next().value;
+      textTranslateCache.delete(oldest);
+    }
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Translation failed. Please retry.' });
+  }
+});
+
+// "NoorPath Live Translate" Fallback Clip Endpoint (unlimited during testing)
 app.post('/api/mobile/transcribe-clip', async (req, res) => {
-  if (!allowScriptureRequest(req, 40)) {
+  if (!allowScriptureRequest(req, 60)) {
     return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
   }
   const body = req.body || {};
   const deviceId = typeof body.deviceId === 'string' ? body.deviceId : 'anonymous';
   const targetLang = typeof body.targetLang === 'string' && body.targetLang.trim() ? body.targetLang.trim() : 'en';
   const sourceLang = typeof body.sourceLang === 'string' && body.sourceLang.trim() ? body.sourceLang.trim() : 'auto';
-  const durationMinutes = Math.min(2, Math.max(0.05, Number(body.durationMinutes) || 0.12));
-
-  const quota = subscriptionService.consumeQuota(deviceId, 'personalMinutes', durationMinutes);
-  if (!quota.allowed) {
-    return res.status(402).json({
-      success: false,
-      quotaExceeded: true,
-      error: quota.upgradeReason,
-      entitlement: quota.entitlement
-    });
-  }
+  const entitlement = subscriptionService.getEntitlement(deviceId);
+  const quota = { allowed: true, entitlement };
 
   let transcript = typeof body.textOverride === 'string' ? body.textOverride.trim() : '';
   let sttProvider = 'text-input';
@@ -2300,6 +2471,16 @@ wss.on('connection', (ws, req) => {
             }
             if (session.isTemporary) {
               sessionManager.touchTrialSession(session.id);
+            }
+            // Demo voice preview (Settings text size demo box) caps at 35s; normal live sessions are unlimited during testing
+            if (session.isPersonal && session.demo) {
+              session._pcmBytes = (session._pcmBytes || 0) + pcm.length;
+              if (session._pcmBytes / 32000 > 35) {
+                try { ws.send(JSON.stringify({ type: 'SESSION_LIMIT', reason: 'demo' })); } catch (_) {}
+                sessionManager.setPublisherState(session.id, false);
+                if (sonioxService.isConfigured()) sonioxService.onMicrophoneOff(session.id);
+                return;
+              }
             }
             // Ensure publisher lease is active and touched
             if (!sessionManager.isPublisherActive(userSessionId)) {

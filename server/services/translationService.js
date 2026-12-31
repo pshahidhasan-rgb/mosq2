@@ -371,6 +371,91 @@ class TranslationService {
   }
 
   /**
+   * Translates text from ANY source language ('auto' or ISO code) to ANY target language.
+   * Returns { translation, detectedLang, provider }.
+   */
+  async translateAny(text, targetLang = 'en', sourceLang = 'auto') {
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return { translation: '', detectedLang: sourceLang === 'auto' ? null : sourceLang, provider: 'none' };
+
+    const src = (!sourceLang || sourceLang === 'auto') ? 'auto' : String(sourceLang).trim();
+    const tgt = String(targetLang || 'en').trim();
+    const norm = (c) => String(c || '').toLowerCase().split('-')[0];
+    if (src !== 'auto' && src === tgt) {
+      return { translation: cleanText, detectedLang: src, provider: 'passthrough' };
+    }
+
+    // 1. Primary: Google Translate GTX (fast ~150-300ms, returns detected language)
+    try {
+      let tl = tgt;
+      if (tl === 'zh' || tl === 'zh-CN') tl = 'zh-CN';
+      if (tl === 'zh-TW') tl = 'zh-TW';
+      let sl = src;
+      if (sl === 'zh' || sl === 'zh-CN') sl = 'zh-CN';
+      if (sl === 'zh-TW') sl = 'zh-TW';
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(cleanText)}`;
+      const res = await fetchWithTimeout(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36' }
+      }, 4000);
+      if (res.ok) {
+        const data = await res.json();
+        const detectedLang = typeof data[2] === 'string' ? data[2] : (src === 'auto' ? null : src);
+        if (src === 'auto' && detectedLang && norm(detectedLang) === norm(tgt)) {
+          return { translation: cleanText, detectedLang, provider: 'google-gtx' };
+        }
+        const translated = Array.isArray(data[0]) ? data[0].map((item) => (item && item[0]) || '').join('').trim() : '';
+        if (translated) {
+          return { translation: translated, detectedLang, provider: 'google-gtx' };
+        }
+      }
+    } catch (_) {}
+
+    // 2. Fallback: Google Clients5
+    try {
+      const translated = await this._fetchGoogleClients5(cleanText, tgt, src);
+      if (translated) {
+        return { translation: translated, detectedLang: src === 'auto' ? null : src, provider: 'google-clients5' };
+      }
+    } catch (_) {}
+
+    // 3. Fallback: DeepL (for supported targets)
+    const deeplSupportedNatively = ['en', 'fr', 'zh', 'zh-TW', 'tr', 'id', 'ar'];
+    const deeplLangMap = { en: 'EN-US', fr: 'FR', zh: 'ZH', 'zh-TW': 'ZH', tr: 'TR', id: 'ID', ar: 'AR' };
+    if (this.deeplKey && deeplSupportedNatively.includes(tgt)) {
+      try {
+        const payload = { text: [cleanText], target_lang: deeplLangMap[tgt] };
+        if (src !== 'auto' && deeplSupportedNatively.includes(src)) {
+          payload.source_lang = src.toUpperCase().split('-')[0];
+        }
+        const res = await fetchWithTimeout('https://api-free.deepl.com/v2/translate', {
+          method: 'POST',
+          headers: { 'Authorization': `DeepL-Auth-Key ${this.deeplKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }, 4000);
+        if (res.ok) {
+          const data = await res.json();
+          const tr = data && data.translations && data.translations[0] && data.translations[0].text;
+          const det = data && data.translations && data.translations[0] && data.translations[0].detected_source_language;
+          if (tr && tr.trim()) {
+            return { translation: tr.trim(), detectedLang: det ? det.toLowerCase() : (src === 'auto' ? null : src), provider: 'deepl' };
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 4. Fallback: MyMemory (requires explicit source language; infer ar/en if auto)
+    try {
+      const inferred = src === 'auto' ? (hasArabicScript(cleanText) ? 'ar' : 'en') : src;
+      const translated = await this._fetchMyMemory(cleanText, tgt, inferred);
+      if (translated) {
+        return { translation: translated, detectedLang: inferred, provider: 'mymemory' };
+      }
+    } catch (_) {}
+
+    return { translation: cleanText, detectedLang: src === 'auto' ? null : src, provider: 'fallback' };
+  }
+
+  /**
    * Translates Arabic text to a single target language with multi-tier failover
    */
   async translate(arabicText, targetLang = 'en', knownTranslations = {}) {

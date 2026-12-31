@@ -14,7 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { COLORS } from '../src/constants/theme';
+import { useTheme, useThemedStyles } from '../src/context/ThemeContext';
+import type { Palette } from '../src/constants/palettes';
 import { useApp } from '../src/context/AppContext';
 import { validateCouponCode } from '../src/services/api';
 import type { CouponValidationResult } from '../src/types/superapp';
@@ -27,7 +28,7 @@ const PLANS = [
 
 const BENEFITS = [
   ['shield-checkmark-outline', '100% Ad-Free Reading across Hadith, Books & Library'],
-  ['mic-outline', '300 mins/month “Tarjam Anywhere” Personal Mic Live Translation'],
+  ['mic-outline', 'Unlimited “NoorPath Live Translate” Personal Mic Live Translation'],
   ['school-outline', 'Unlimited AI Scholar (“AI Mufti” Research Companion) with citations'],
   ['chatbubbles-outline', 'Unlimited Explore Islam Debates + Dawah Practice Coach Simulator'],
   ['scan-outline', 'Unlimited AI Camera Halal Ingredient Label & E-Number Scans'],
@@ -35,6 +36,8 @@ const BENEFITS = [
 ];
 
 export default function PaywallScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ code?: string }>();
   const { entitlement, preferences, activatePro, switchToFree } = useApp();
@@ -339,7 +342,7 @@ export default function PaywallScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   topBar: {
     flexDirection: 'row',
@@ -352,7 +355,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -403,7 +406,7 @@ const styles = StyleSheet.create({
   couponInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   couponInput: {
     flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: 'COLORS.fillSubtle',
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 11,
@@ -443,7 +446,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'COLORS.fillStrong',
   },
   removeCouponText: { color: COLORS.text, fontSize: 11.5, fontWeight: '700' },
   couponErrorText: { color: '#f87171', fontSize: 12, fontWeight: '600' },
@@ -491,7 +494,7 @@ const styles = StyleSheet.create({
   },
   ctaText: { color: COLORS.bg, fontSize: 15, fontWeight: '800' },
   downgradeBtn: {
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'COLORS.fillSubtle',
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 14,

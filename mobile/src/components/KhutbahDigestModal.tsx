@@ -10,7 +10,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../constants/theme';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { Palette } from '../constants/palettes';
 import type { KhutbahDigest } from '../types/superapp';
 
 interface KhutbahDigestModalProps {
@@ -28,6 +29,8 @@ export function KhutbahDigestModal({
   error,
   onClose,
 }: KhutbahDigestModalProps) {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
@@ -103,7 +106,7 @@ export function KhutbahDigestModal({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: COLORS.overlay, justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: COLORS.surface,
@@ -113,10 +116,10 @@ const styles = StyleSheet.create({
     paddingBottom: 30,
     maxHeight: '85%',
   },
-  handle: { alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)', marginBottom: 12 },
+  handle: { alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: 'COLORS.trackOff', marginBottom: 12 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   title: { fontSize: 18, fontWeight: '800', color: COLORS.text },
-  closeBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
+  closeBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'COLORS.fillSubtle', alignItems: 'center', justifyContent: 'center' },
   body: { gap: 12, paddingBottom: 14 },
   center: { paddingVertical: 24, alignItems: 'center', gap: 10 },
   muted: { color: COLORS.textMuted, fontSize: 13.5 },

@@ -2,11 +2,11 @@
   "expo": {
     "name": "NoorPath",
     "slug": "noorpath-mobile",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "noorpath",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "backgroundColor": "#071510",
     "splash": {
       "image": "./assets/splash-icon.png",
@@ -15,7 +15,7 @@
     },
     "ios": {
       "bundleIdentifier": "ai.noorpath.mobile",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "supportsTablet": true,
       "associatedDomains": [
         "applinks:187.52.124.4.sslip.io"
@@ -33,7 +33,7 @@
     },
     "android": {
       "package": "ai.noorpath.mobile",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#071510",
         "foregroundImage": "./assets/adaptive-icon.png"

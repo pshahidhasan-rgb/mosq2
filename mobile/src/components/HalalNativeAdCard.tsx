@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../constants/theme';
+import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import type { Palette } from '../constants/palettes';
 import { useApp } from '../context/AppContext';
 import { fetchHalalAds } from '../services/api';
 import type { HalalNativeAd } from '../types/superapp';
@@ -24,6 +25,8 @@ interface HalalNativeAdCardProps {
 }
 
 export function HalalNativeAdCard({ placement, indexSeed = 0 }: HalalNativeAdCardProps) {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { entitlement, preferences } = useApp();
   const [ad, setAd] = useState<HalalNativeAd>(DEFAULT_FALLBACK_AD);
@@ -75,7 +78,7 @@ export function HalalNativeAdCard({ placement, indexSeed = 0 }: HalalNativeAdCar
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   card: {
     backgroundColor: 'rgba(13, 34, 25, 0.85)',
     borderWidth: 1,

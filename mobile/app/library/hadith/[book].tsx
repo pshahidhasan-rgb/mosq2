@@ -13,7 +13,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AiExplainModal, type AiExplainRequestTarget } from '../../../src/components/AiExplainModal';
 import { HalalNativeAdCard } from '../../../src/components/HalalNativeAdCard';
-import { COLORS } from '../../../src/constants/theme';
+import { useTheme, useThemedStyles } from '../../../src/context/ThemeContext';
+import type { Palette } from '../../../src/constants/palettes';
 import { useApp } from '../../../src/context/AppContext';
 import { useKhutbahAudio } from '../../../src/hooks/useKhutbahAudio';
 import { fetchHadithCollection, fetchScriptureCommentary } from '../../../src/services/api';
@@ -21,10 +22,12 @@ import type { TranscriptSegment } from '../../../src/types/session';
 import type { HadithEntry } from '../../../src/types/superapp';
 
 export default function HadithReaderScreen() {
+  const { colors: COLORS, metrics } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { book } = useLocalSearchParams<{ book: string }>();
   const bookId = String(book || 'nawawi40');
-  const { preferences } = useApp();
+  const { preferences, recordRecentRead } = useApp();
 
   const [title, setTitle] = useState(bookId);
   const [total, setTotal] = useState(0);
@@ -59,6 +62,15 @@ export default function HadithReaderScreen() {
         lang: preferences.language,
       });
       setTitle(res.collection.title);
+      if (reset && res.collection) {
+        recordRecentRead({
+          key: `hadith:${bookId}`,
+          type: 'hadith',
+          id: bookId,
+          title: res.collection.title,
+          subtitle: `${res.total.toLocaleString()} entries`,
+        });
+      }
       setTotal(res.total);
       setHasMore(res.hasMore);
       setPage(pageNum);
@@ -199,8 +211,26 @@ export default function HadithReaderScreen() {
                   </View>
 
                   {!!item.title && <Text style={styles.itemTitle}>{item.title}</Text>}
-                  {!!item.ar && <Text style={styles.arText}>{item.ar}</Text>}
-                  <Text style={styles.enText}>{item.en}</Text>
+                  {!!item.ar && (
+                    <Text
+                      allowFontScaling={false}
+                      style={[
+                        styles.arText,
+                        { fontSize: metrics.arabic, lineHeight: metrics.arabicLineHeight },
+                      ]}
+                    >
+                      {item.ar}
+                    </Text>
+                  )}
+                  <Text
+                    allowFontScaling={false}
+                    style={[
+                      styles.enText,
+                      { fontSize: metrics.body, lineHeight: metrics.lineHeight },
+                    ]}
+                  >
+                    {item.en}
+                  </Text>
 
                   {sharh && (
                     <View style={styles.sharhBox}>
@@ -209,7 +239,15 @@ export default function HadithReaderScreen() {
                       ) : (
                         <>
                           <Text style={styles.sharhSource}>📚 {sharh.source}</Text>
-                          <Text style={styles.sharhBody}>{sharh.text}</Text>
+                          <Text
+                            allowFontScaling={false}
+                            style={[
+                              styles.sharhBody,
+                              { fontSize: metrics.body, lineHeight: metrics.lineHeight },
+                            ]}
+                          >
+                            {sharh.text}
+                          </Text>
                         </>
                       )}
                     </View>
@@ -237,7 +275,7 @@ export default function HadithReaderScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
@@ -253,7 +291,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -290,7 +328,7 @@ const styles = StyleSheet.create({
   refText: { fontSize: 11, fontWeight: '800', color: COLORS.emeraldLight },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   actBtn: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 4,

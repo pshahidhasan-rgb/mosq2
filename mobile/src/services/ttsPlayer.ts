@@ -170,7 +170,7 @@ export class KhutbahAudioController {
     const { File, Paths } = require('expo-file-system');
 
     // Always restore playback audio session so iOS routes TTS through main speaker
-    // even after microphone recording (Tarjam Anywhere) used allowsRecording: true.
+    // even after microphone recording (NoorPath Live Translate) used allowsRecording: true.
     try {
       await setAudioModeAsync({
         allowsRecording: false,

@@ -10,7 +10,8 @@ import { LanguageModal } from '../../src/components/LanguageModal';
 import { ReadingOptionsModal } from '../../src/components/ReadingOptionsModal';
 import { TranscriptCard } from '../../src/components/TranscriptCard';
 import { getLanguageOption } from '../../src/constants/languages';
-import { COLORS } from '../../src/constants/theme';
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import type { Palette } from '../../src/constants/palettes';
 import { useApp } from '../../src/context/AppContext';
 import { useKhutbahAudio } from '../../src/hooks/useKhutbahAudio';
 import { postKhutbahDigest } from '../../src/services/api';
@@ -18,6 +19,8 @@ import type { KhutbahDigest } from '../../src/types/superapp';
 import { formatSavedDate } from '../../src/utils/segmentHelpers';
 
 export default function SavedKhutbahReaderScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { savedKhutbahs, preferences, updatePreferences } = useApp();
@@ -117,7 +120,7 @@ export default function SavedKhutbahReaderScreen() {
             segment={item}
             cardNumber={index + 1}
             language={language}
-            fontSize={preferences.fontSize}
+            fontSize={preferences.fontSizePx}
             showArabic={preferences.showArabic}
             serverUrl={preferences.serverUrl}
             isSelected={audio.selectedKey === item.key}
@@ -149,9 +152,9 @@ export default function SavedKhutbahReaderScreen() {
 
       <ReadingOptionsModal
         visible={readingModalVisible}
-        fontSize={preferences.fontSize}
+        fontSizePx={preferences.fontSizePx}
         showArabic={preferences.showArabic}
-        onChangeFontSize={(size) => updatePreferences({ fontSize: size })}
+        onChangeFontSize={(size) => updatePreferences({ fontSizePx: size })}
         onToggleArabic={(val) => updatePreferences({ showArabic: val })}
         onClose={() => setReadingModalVisible(false)}
       />
@@ -175,7 +178,7 @@ export default function SavedKhutbahReaderScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.bg,
@@ -194,7 +197,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },

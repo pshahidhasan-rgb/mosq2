@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_PREFERENCES,
   addRecentMosque,
@@ -8,7 +8,9 @@ import {
   loadPrayerSettings,
   loadPreferences,
   loadRecentMosques,
+  loadRecentReads,
   loadSavedKhutbahs,
+  persistRecentReads,
   persistSavedKhutbahs,
   saveCachedEntitlement,
   saveMadhhab,
@@ -21,7 +23,15 @@ import {
   fetchEntitlement,
 } from '../services/api';
 import { DEFAULT_PRAYER_SETTINGS } from '../utils/prayerTimes';
-import type { RecentMosque, SavedKhutbah, TranscriptSegment, UserPreferences } from '../types/session';
+import { CURRENT_ONBOARDING_VERSION } from '../utils/prefsMigration';
+import { clampFontPx } from '../utils/textMetrics';
+import type {
+  RecentMosque,
+  RecentRead,
+  SavedKhutbah,
+  TranscriptSegment,
+  UserPreferences,
+} from '../types/session';
 import type { Entitlement, MadhhabCode, PrayerSettings } from '../types/superapp';
 
 const FALLBACK_ENTITLEMENT: Entitlement = {
@@ -35,8 +45,8 @@ const FALLBACK_ENTITLEMENT: Entitlement = {
     scholarPerDay: 5,
     debaterPerDay: 5,
     halalScanPerDay: 3,
-    personalMinutesPerMonth: 15,
-    dawahSimulatorEnabled: false,
+    personalMinutesPerMonth: 999999,
+    dawahSimulatorEnabled: true,
     showAds: true,
   },
   usage: {
@@ -49,9 +59,16 @@ const FALLBACK_ENTITLEMENT: Entitlement = {
     scholarToday: 5,
     debaterToday: 5,
     halalScanToday: 3,
-    personalMinutesMonth: 15,
+    personalMinutesMonth: 999999,
   },
 };
+
+export interface OnboardingPayload {
+  language: string;
+  prayerSettings: Partial<PrayerSettings>;
+  madhhab: MadhhabCode;
+  readingInterests: string[];
+}
 
 interface AppContextValue {
   isReady: boolean;
@@ -62,6 +79,8 @@ interface AppContextValue {
   updatePrayerSettings: (patch: Partial<PrayerSettings>) => Promise<void>;
   madhhab: MadhhabCode;
   updateMadhhab: (m: MadhhabCode) => Promise<void>;
+  completeOnboarding: (payload: OnboardingPayload) => Promise<void>;
+  resetOnboarding: () => Promise<void>;
   entitlement: Entitlement;
   setEntitlementLocal: (ent: Entitlement) => void;
   refreshEntitlement: () => Promise<void>;
@@ -69,6 +88,8 @@ interface AppContextValue {
   switchToFree: () => Promise<Entitlement>;
   recentMosques: RecentMosque[];
   recordRecentMosque: (mosque: { id: string; mosqueName: string; serverUrl: string }) => Promise<void>;
+  recentReads: RecentRead[];
+  recordRecentRead: (item: Omit<RecentRead, 'openedAt'>) => Promise<void>;
   savedKhutbahs: SavedKhutbah[];
   saveKhutbah: (payload: {
     sessionId: string;
@@ -89,22 +110,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [madhhab, setMadhhab] = useState<MadhhabCode>('general');
   const [entitlement, setEntitlement] = useState<Entitlement>(FALLBACK_ENTITLEMENT);
   const [recentMosques, setRecentMosques] = useState<RecentMosque[]>([]);
+  const [recentReads, setRecentReads] = useState<RecentRead[]>([]);
   const [savedKhutbahs, setSavedKhutbahs] = useState<SavedKhutbah[]>([]);
+
+  const prefsRef = useRef<UserPreferences>(DEFAULT_PREFERENCES);
+  const prayerRef = useRef<PrayerSettings>(DEFAULT_PRAYER_SETTINGS);
+  prefsRef.current = preferences;
+  prayerRef.current = prayerSettings;
 
   useEffect(() => {
     let mounted = true;
     Promise.all([
       loadPreferences(),
       loadRecentMosques(),
+      loadRecentReads(),
       loadSavedKhutbahs(),
       loadPrayerSettings(),
       loadMadhhab(),
       loadCachedEntitlement(),
       getOrCreateClientId(),
-    ]).then(([prefs, recents, saved, pSettings, mCode, cachedEnt, cid]) => {
+    ]).then(([prefs, recents, reads, saved, pSettings, mCode, cachedEnt, cid]) => {
       if (!mounted) return;
+      prefsRef.current = prefs;
+      prayerRef.current = pSettings;
       setPreferences(prefs);
       setRecentMosques(recents);
+      setRecentReads(reads);
       setSavedKhutbahs(saved);
       setPrayerSettings(pSettings);
       setMadhhab(mCode);
@@ -126,29 +157,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const updatePreferences = useCallback(async (patch: Partial<UserPreferences>) => {
-    setPreferences((prev) => {
-      const next = { ...prev, ...patch };
-      savePreferences(next);
-      return next;
-    });
+    const merged: UserPreferences = {
+      ...prefsRef.current,
+      ...patch,
+      fontSizePx: patch.fontSizePx !== undefined ? clampFontPx(patch.fontSizePx, prefsRef.current.fontSizePx) : prefsRef.current.fontSizePx,
+    };
+    prefsRef.current = merged;
+    setPreferences(merged);
+    await savePreferences(merged);
   }, []);
 
   const updatePrayerSettings = useCallback(async (patch: Partial<PrayerSettings>) => {
-    setPrayerSettings((prev) => {
-      const next: PrayerSettings = {
-        ...prev,
-        ...patch,
-        alerts: patch.alerts ? { ...prev.alerts, ...patch.alerts } : prev.alerts,
-      };
-      savePrayerSettings(next);
-      return next;
-    });
+    const prev = prayerRef.current;
+    const next: PrayerSettings = {
+      ...prev,
+      ...patch,
+      alerts: patch.alerts ? { ...prev.alerts, ...patch.alerts } : prev.alerts,
+    };
+    prayerRef.current = next;
+    setPrayerSettings(next);
+    await savePrayerSettings(next);
   }, []);
 
   const updateMadhhab = useCallback(async (m: MadhhabCode) => {
     setMadhhab(m);
     await saveMadhhab(m);
   }, []);
+
+  const completeOnboarding = useCallback(
+    async (payload: OnboardingPayload) => {
+      const nextPrefs: UserPreferences = {
+        ...prefsRef.current,
+        language: payload.language,
+        uiLanguage: payload.language,
+        liveOutputLang: payload.language,
+        readingInterests: payload.readingInterests,
+        onboardingVersion: CURRENT_ONBOARDING_VERSION,
+      };
+      prefsRef.current = nextPrefs;
+      setPreferences(nextPrefs);
+
+      const nextPrayer: PrayerSettings = {
+        ...prayerRef.current,
+        ...payload.prayerSettings,
+        asrMadhhab: payload.madhhab === 'hanafi' ? 'hanafi' : 'standard',
+      };
+      prayerRef.current = nextPrayer;
+      setPrayerSettings(nextPrayer);
+
+      setMadhhab(payload.madhhab);
+
+      await Promise.all([
+        savePreferences(nextPrefs),
+        savePrayerSettings(nextPrayer),
+        saveMadhhab(payload.madhhab),
+      ]);
+    },
+    []
+  );
+
+  const resetOnboarding = useCallback(async () => {
+    await updatePreferences({ onboardingVersion: 0 });
+  }, [updatePreferences]);
 
   const setEntitlementLocal = useCallback((ent: Entitlement) => {
     setEntitlement(ent);
@@ -157,28 +227,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshEntitlement = useCallback(async () => {
     try {
-      const ent = await fetchEntitlement(preferences.serverUrl, deviceId);
+      const ent = await fetchEntitlement(prefsRef.current.serverUrl, deviceId);
       setEntitlement(ent);
       saveCachedEntitlement(ent);
     } catch {}
-  }, [deviceId, preferences.serverUrl]);
+  }, [deviceId]);
 
   const activatePro = useCallback(
     async (plan = 'annual', couponCode?: string) => {
-      const ent = await activateSubscriptionPlan(preferences.serverUrl, deviceId, plan, couponCode);
+      const ent = await activateSubscriptionPlan(prefsRef.current.serverUrl, deviceId, plan, couponCode);
       setEntitlement(ent);
       saveCachedEntitlement(ent);
       return ent;
     },
-    [deviceId, preferences.serverUrl]
+    [deviceId]
   );
 
   const switchToFree = useCallback(async () => {
-    const ent = await downgradeSubscriptionToFree(preferences.serverUrl, deviceId);
+    const ent = await downgradeSubscriptionToFree(prefsRef.current.serverUrl, deviceId);
     setEntitlement(ent);
     saveCachedEntitlement(ent);
     return ent;
-  }, [deviceId, preferences.serverUrl]);
+  }, [deviceId]);
 
   const recordRecentMosque = useCallback(
     async (mosque: { id: string; mosqueName: string; serverUrl: string }) => {
@@ -190,6 +260,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const recordRecentRead = useCallback(async (item: Omit<RecentRead, 'openedAt'>) => {
+    const entry: RecentRead = { ...item, openedAt: Date.now() };
+    setRecentReads((prev) => {
+      const next = [entry, ...prev.filter((r) => r.key !== item.key)].slice(0, 8);
+      persistRecentReads(next);
+      return next;
+    });
+  }, []);
 
   const saveKhutbah = useCallback(
     async (payload: {
@@ -235,6 +314,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updatePrayerSettings,
         madhhab,
         updateMadhhab,
+        completeOnboarding,
+        resetOnboarding,
         entitlement,
         setEntitlementLocal,
         refreshEntitlement,
@@ -242,6 +323,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         switchToFree,
         recentMosques,
         recordRecentMosque,
+        recentReads,
+        recordRecentRead,
         savedKhutbahs,
         saveKhutbah,
         deleteSavedKhutbah,

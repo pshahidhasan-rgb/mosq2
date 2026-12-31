@@ -1,28 +1,8 @@
 export type FontSizePreset = 'S' | 'M' | 'L' | 'XL';
+export type ThemeMode = 'system' | 'light' | 'dark';
 
-export const COLORS = {
-  bg: '#071510',
-  surface: '#0d2219',
-  surfaceElevated: '#102b20',
-  card: '#0e291e',
-  cardSelected: '#123828',
-  border: 'rgba(16, 185, 129, 0.22)',
-  borderStrong: 'rgba(16, 185, 129, 0.5)',
-  emerald: '#10b981',
-  emeraldDark: '#059669',
-  emeraldLight: '#34d399',
-  emeraldMuted: 'rgba(16, 185, 129, 0.14)',
-  gold: '#f59e0b',
-  goldLight: '#fbbf24',
-  goldMuted: 'rgba(245, 158, 11, 0.16)',
-  text: '#f8fafc',
-  textSecondary: 'rgba(248, 250, 252, 0.84)',
-  textMuted: 'rgba(248, 250, 252, 0.62)',
-  textSubtle: 'rgba(248, 250, 252, 0.42)',
-  danger: '#f87171',
-  dangerMuted: 'rgba(239, 68, 68, 0.16)',
-  overlay: 'rgba(3, 12, 9, 0.86)',
-} as const;
+export { DARK_PALETTE, LIGHT_PALETTE, type Palette } from './palettes';
+export { DARK_PALETTE as COLORS } from './palettes';
 
 export const FONT_SCALE: Record<
   FontSizePreset,

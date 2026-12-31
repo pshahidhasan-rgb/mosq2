@@ -13,13 +13,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { UpgradeBannerModal } from '../../src/components/UpgradeBannerModal';
-import { COLORS } from '../../src/constants/theme';
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import type { Palette } from '../../src/constants/palettes';
 import { useApp } from '../../src/context/AppContext';
 import { type ApiQuotaError, postHalalScan } from '../../src/services/api';
 import type { HalalScanResult } from '../../src/types/superapp';
 import { filterOfflineAdditives } from '../../src/utils/halalLocalDb';
 
 export default function HalalScannerScreen() {
+  const { colors: COLORS } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { deviceId, preferences, madhhab, entitlement, setEntitlementLocal } = useApp();
 
@@ -280,7 +283,7 @@ export default function HalalScannerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (COLORS: Palette) => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
@@ -296,7 +299,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'COLORS.fillSubtle',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -364,7 +367,7 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   sampleRow: { flexDirection: 'row', gap: 8 },
-  sampleChip: { backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  sampleChip: { backgroundColor: 'COLORS.fillSubtle', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   sampleText: { color: COLORS.emeraldLight, fontSize: 11.5, fontWeight: '700' },
   submitBtn: { backgroundColor: COLORS.emerald, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
   submitText: { color: COLORS.bg, fontWeight: '800', fontSize: 14.5 },
