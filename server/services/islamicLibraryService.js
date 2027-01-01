@@ -21,12 +21,66 @@ const {
   SURAH_TABLE,
   getSurahEnglishName,
   getSurahArabicName,
+  getSurahBengaliName,
   getHadithBookName
 } = require('./scriptureLocalization');
+
+const CATALOG_LOCALE = {
+  bn: {
+    shelves: {
+      quran: { title: 'পবিত্র কুরআন', subtitle: 'সকল ১১৪টি সূরা • বিজ্ঞাপনমুক্ত পাঠ, তাফসির ও অডিও' },
+      hadith: { title: 'হাদিস সংকলন', subtitle: 'ছয়টি প্রধান কুতুব আল-সিত্তাহ ও প্রয়োজনীয় সংকলন' },
+      aqeedah: { title: 'আকিদা ও বিশ্বাস', subtitle: 'আল্লাহর ৯৯টি নাম ও ঈমানের মূল ভিত্তি' },
+      fiqh: { title: 'দৈনন্দিন ফিকহ', subtitle: 'পবিত্রতা, নামাজ, যাকাত, রোজা ও হজ্জ (মাযহাবভিত্তিক)' },
+      seerah: { title: 'সিরাত ও ইতিহাস', subtitle: 'নবী (সা.)-এর জীবনচরিত ও প্রারম্ভিক ইতিহাস' },
+      tazkiyah: { title: 'তাযকিয়া ও দোয়া', subtitle: 'অন্তরের প্রশান্তি ও দৈনন্দিন মাসনুন দোয়া' },
+      explore: { title: 'ইসলাম অন্বেষণ', subtitle: 'নতুন শিক্ষার্থী ও অমুসলিমদের জন্য সহজ গাইড' }
+    },
+    books: {
+      quran_full: { title: 'আল-কুরআনুল কারিম', subtitle: '১১৪ সূরা • ৬,২৩৬ আয়াত • ১১ ভাষা', badge: 'বিজ্ঞাপনমুক্ত' },
+      asma_ul_husna: { title: 'আল্লাহর ৯৯টি নাম (আসমাউল হুসনা)', subtitle: 'অর্থ ও সংক্ষিপ্ত ব্যাখ্যাসহ', badge: 'আকিদা' },
+      aqeedah_foundations: { title: 'আকিদা ও ঈমানের ভিত্তি', subtitle: 'তাওহিদ ও ঈমানের ছয়টি স্তম্ভ', badge: 'আকিদা' },
+      fiqh_worship: { title: 'ইবাদতের ফিকহ (মাযহাবভিত্তিক)', subtitle: 'তাহারাত → সালাত → যাকাত → সাওম → হজ্জ', badge: 'ফিকহ' },
+      seerah_timeline: { title: 'সিরাত ও ইসলামের প্রারম্ভিক ইতিহাস', subtitle: 'কালানুক্রমিকভাবে নবী (সা.)-এর জীবনচরিত', badge: 'সিরাত' },
+      tazkiyah_heart: { title: 'তাযকিয়া — অন্তরের পরিশুদ্ধি', subtitle: 'উদ্বেগ, হিংসা ও অস্থিরতা থেকে মুক্তির উপায়', badge: 'তাযকিয়া' },
+      mood_duas: { title: 'পরিস্থিতিভিত্তিক দোয়া', subtitle: 'মনের অবস্থা অনুযায়ী সহীহ দোয়া', badge: 'দোয়া' },
+      explore_islam_guides: { title: 'ইসলাম অন্বেষণ — সহজ উত্তর', subtitle: 'অমুসলিম ও নওমুসলিমদের জন্য গাইড', badge: 'সহজ গাইড' }
+    },
+    badgeSix: 'ছয়টি প্রধান গ্রন্থ',
+    badgeEssential: 'গুরুত্বপূর্ণ সংকলন',
+    entries: 'টি হাদিস',
+    revelation: { Meccan: 'মাক্কী', Medinan: 'মাদানী' }
+  },
+  ar: {
+    shelves: {
+      quran: { title: 'القرآن الكريم', subtitle: 'جميع السور ١١٤ • قراءة وتفسير وتلاوة بدون إعلانات' },
+      hadith: { title: 'الحديث النبوي', subtitle: 'الكتب الستة الصحيحة والمختارات الأساسية' },
+      aqeedah: { title: 'العقيدة ومعرفة الله', subtitle: 'أسماء الله الحسنى وأصول الإيمان' },
+      fiqh: { title: 'فقه العبادات اليومية', subtitle: 'الطهارة، الصلاة، الزكاة، الصوم، الحج' },
+      seerah: { title: 'السيرة والتاريخ الإسلامي', subtitle: 'سيرة النبي ﷺ بالتسلسل الزمني' },
+      tazkiyah: { title: 'التزكية والأدعية', subtitle: 'طمأنينة القلب وأدعية لكل حال' },
+      explore: { title: 'تعرّف على الإسلام', subtitle: 'أدلة واضحة للباحثين والمهتدين الجدد' }
+    },
+    revelation: { Meccan: 'مكية', Medinan: 'مدنية' }
+  },
+  ur: {
+    shelves: {
+      quran: { title: 'قرآن مجید', subtitle: 'تمام ۱۱۴ سورتیں • اشتہارات کے بغیر تلاوت و تفسیر' },
+      hadith: { title: 'احادیث نبویہ', subtitle: 'صحاح ستہ اور بنیادی مجموعے' },
+      aqeedah: { title: 'عقیدہ و ایمان', subtitle: 'اسماء الحسنیٰ اور ارکانِ ایمان' },
+      fiqh: { title: 'فقہ عبادات', subtitle: 'طہارت، نماز، زکوٰۃ، روزہ اور حج' },
+      seerah: { title: 'سیرت و تاریخ', subtitle: 'نبی کریم ﷺ کی سیرت مبارکہ' },
+      tazkiyah: { title: 'تزکیہ و دعائیں', subtitle: 'دل کا سکون اور روزمرہ کی مسنون دعائیں' },
+      explore: { title: 'اسلام کا تعارف', subtitle: 'نئے مسلمانوں اور متلاشیوں کے لیے رہنمائی' }
+    },
+    revelation: { Meccan: 'مکی', Medinan: 'مدنی' }
+  }
+};
 
 function getSurahName(surahNumber, lang = 'en') {
   const row = SURAH_TABLE[Number(surahNumber)];
   if (!row) return `Surah ${surahNumber}`;
+  if (lang === 'bn') return getSurahBengaliName(surahNumber);
   if (lang === 'ar' || lang === 'ur') return getSurahArabicName(surahNumber) || row[1];
   if (lang === 'tr' || lang === 'uz') return row[2] || row[1];
   if (lang === 'zh') return row[3] || row[1];
@@ -78,6 +132,8 @@ class IslamicLibraryService {
     this.surahMeta = [];
     this.hadithByBook = new Map();
     this.surahTranslationCache = new Map();
+    this.hadithTranslationCache = new Map();
+    this.bookTranslationCache = new Map();
   }
 
   ensureLoaded() {
@@ -137,17 +193,36 @@ class IslamicLibraryService {
 
   getCatalog(lang = 'en') {
     this.ensureLoaded();
-    const hadithBooks = HADITH_COLLECTION_META.map((meta) => {
-      if (meta.source === 'corpus') {
-        const arr = this.hadithByBook.get(meta.id) || [];
-        return {
-          ...meta,
-          title: getHadithBookName(meta.id, lang) || meta.title,
-          count: arr.length || meta.count
-        };
-      }
-      return meta;
+    const loc = CATALOG_LOCALE[lang] || null;
+    const shelfMeta = (id, title, subtitle) => ({
+      title: (loc && loc.shelves && loc.shelves[id] && loc.shelves[id].title) || title,
+      subtitle: (loc && loc.shelves && loc.shelves[id] && loc.shelves[id].subtitle) || subtitle
     });
+    const bookMeta = (bk) => {
+      const ov = loc && loc.books && loc.books[bk.id];
+      return {
+        id: bk.id,
+        type: 'book',
+        title: (ov && ov.title) || bk.title,
+        subtitle: (ov && ov.subtitle) || bk.subtitle,
+        badge: (ov && ov.badge) || bk.badge,
+        chapterCount: bk.chapters ? bk.chapters.length : undefined
+      };
+    };
+
+    const hadithBooks = HADITH_COLLECTION_META.map((meta) => {
+      const arr = meta.source === 'corpus' ? (this.hadithByBook.get(meta.id) || []) : null;
+      return {
+        ...meta,
+        title: getHadithBookName(meta.id, lang) || meta.title,
+        count: arr ? (arr.length || meta.count) : meta.count
+      };
+    });
+
+    const quranOv = loc && loc.books && loc.books.quran_full;
+    const badgeSix = (loc && loc.badgeSix) || 'Kutub al-Sittah';
+    const badgeEssential = (loc && loc.badgeEssential) || 'Essential';
+    const entriesLabel = (loc && loc.entries) || ' entries';
 
     return {
       learningTracks: LEARNING_TRACKS,
@@ -155,24 +230,22 @@ class IslamicLibraryService {
         {
           id: 'quran',
           order: 1,
-          title: 'The Holy Qur’an',
-          subtitle: 'All 114 Surahs • Ad-free reading, Tafsir & Studio Audio',
+          ...shelfMeta('quran', 'The Holy Qur’an', 'All 114 Surahs • Ad-free reading, Tafsir & Studio Audio'),
           icon: 'book',
           items: [
             {
               id: 'quran_full',
               type: 'quran',
-              title: 'Al-Qur’an al-Karim',
-              subtitle: '114 Surahs • 6,236 Ayahs • 11 Languages',
-              badge: 'Ad-Free Sacred Text'
+              title: (quranOv && quranOv.title) || 'Al-Qur’an al-Karim',
+              subtitle: (quranOv && quranOv.subtitle) || '114 Surahs • 6,236 Ayahs • 11 Languages',
+              badge: (quranOv && quranOv.badge) || 'Ad-Free Sacred Text'
             }
           ]
         },
         {
           id: 'hadith',
           order: 2,
-          title: 'Prophetic Hadith (Ordered by Priority)',
-          subtitle: 'Start with 40 Nawawi & Riyad as-Salihin → Sahihayn → Four Sunan',
+          ...shelfMeta('hadith', 'Prophetic Hadith (Six Great Books First)', 'Kutub al-Sittah first, followed by essential compilations'),
           icon: 'document-text',
           items: hadithBooks.map((b) => ({
             id: b.id,
@@ -181,90 +254,46 @@ class IslamicLibraryService {
             tierLabel: b.tierLabel,
             title: b.title,
             arabicTitle: b.arabicTitle,
-            subtitle: `${b.subtitle} • ${b.count.toLocaleString()} entries`,
-            badge: b.tier === 1 ? 'Start Here' : b.tier === 2 ? 'Sahihayn' : 'Four Sunan'
+            subtitle: lang === 'bn'
+              ? `${b.count.toLocaleString()}${entriesLabel}`
+              : `${b.subtitle} • ${b.count.toLocaleString()}${entriesLabel}`,
+            badge: b.tier === 1 ? badgeSix : badgeEssential
           }))
         },
         {
           id: 'aqeedah',
           order: 3,
-          title: 'Aqeedah — Creed & Knowing Allah',
-          subtitle: 'Start with the 99 Names, then core pillars of faith',
+          ...shelfMeta('aqeedah', 'Aqeedah — Creed & Knowing Allah', 'Start with the 99 Names, then core pillars of faith'),
           icon: 'sparkles',
-          items: [CURATED_BOOKS.asma_ul_husna, CURATED_BOOKS.aqeedah_foundations].map((bk) => ({
-            id: bk.id,
-            type: 'book',
-            title: bk.title,
-            subtitle: bk.subtitle,
-            badge: bk.badge,
-            chapterCount: bk.chapters.length
-          }))
+          items: [CURATED_BOOKS.asma_ul_husna, CURATED_BOOKS.aqeedah_foundations].map(bookMeta)
         },
         {
           id: 'fiqh',
           order: 4,
-          title: 'Fiqh of Everyday Worship',
-          subtitle: 'Taharah → Salah → Zakat → Sawm → Hajj (Madhhab-Aware)',
+          ...shelfMeta('fiqh', 'Fiqh of Everyday Worship', 'Taharah → Salah → Zakat → Sawm → Hajj (Madhhab-Aware)'),
           icon: 'scale-outline',
-          items: [
-            {
-              id: CURATED_BOOKS.fiqh_worship.id,
-              type: 'book',
-              title: CURATED_BOOKS.fiqh_worship.title,
-              subtitle: CURATED_BOOKS.fiqh_worship.subtitle,
-              badge: CURATED_BOOKS.fiqh_worship.badge,
-              chapterCount: CURATED_BOOKS.fiqh_worship.chapters.length
-            }
-          ]
+          items: [bookMeta(CURATED_BOOKS.fiqh_worship)]
         },
         {
           id: 'seerah',
           order: 5,
-          title: 'Seerah & Islamic History',
-          subtitle: 'Chronological life of the Prophet ﷺ & early Ummah',
+          ...shelfMeta('seerah', 'Seerah & Islamic History', 'Chronological life of the Prophet ﷺ & early Ummah'),
           icon: 'compass-outline',
-          items: [
-            {
-              id: CURATED_BOOKS.seerah_timeline.id,
-              type: 'book',
-              title: CURATED_BOOKS.seerah_timeline.title,
-              subtitle: CURATED_BOOKS.seerah_timeline.subtitle,
-              badge: CURATED_BOOKS.seerah_timeline.badge,
-              chapterCount: CURATED_BOOKS.seerah_timeline.chapters.length
-            }
-          ]
+          items: [bookMeta(CURATED_BOOKS.seerah_timeline)]
         },
         {
           id: 'tazkiyah',
           order: 6,
-          title: 'Tazkiyah & Mood Du’as',
-          subtitle: 'Purification of the heart & prophetic remedies for daily stress',
+          ...shelfMeta('tazkiyah', 'Tazkiyah & Mood Du’as', 'Purification of the heart & prophetic remedies for daily stress'),
           icon: 'heart-outline',
-          items: [CURATED_BOOKS.tazkiyah_heart, CURATED_BOOKS.mood_duas].map((bk) => ({
-            id: bk.id,
-            type: 'book',
-            title: bk.title,
-            subtitle: bk.subtitle,
-            badge: bk.badge,
-            chapterCount: bk.chapters.length
-          }))
+          items: [CURATED_BOOKS.tazkiyah_heart, CURATED_BOOKS.mood_duas].map(bookMeta)
         },
         {
           id: 'explore',
           order: 7,
-          title: 'Explore Islam (For Seekers & Reverts)',
-          subtitle: 'Warm, jargon-free answers & 30-day beginner roadmap',
+          ...shelfMeta('explore', 'Explore Islam (For Seekers & Reverts)', 'Warm, jargon-free answers & 30-day beginner roadmap'),
           icon: 'globe-outline',
-          items: [
-            {
-              id: CURATED_BOOKS.explore_islam_guides.id,
-              type: 'book',
-              title: CURATED_BOOKS.explore_islam_guides.title,
-              subtitle: CURATED_BOOKS.explore_islam_guides.subtitle,
-              badge: CURATED_BOOKS.explore_islam_guides.badge,
-              chapterCount: CURATED_BOOKS.explore_islam_guides.chapters.length
-            }
-          ]
+          items: [bookMeta(CURATED_BOOKS.explore_islam_guides)]
         }
       ]
     };
@@ -272,9 +301,11 @@ class IslamicLibraryService {
 
   getSurahs(lang = 'en') {
     this.ensureLoaded();
+    const revMap = (CATALOG_LOCALE[lang] && CATALOG_LOCALE[lang].revelation) || null;
     return this.surahMeta.map((s) => ({
       ...s,
-      localizedName: getSurahName(s.number, lang) || s.nameEn
+      localizedName: getSurahName(s.number, lang) || s.nameEn,
+      localizedRevelation: (revMap && revMap[s.revelation]) || s.revelation
     }));
   }
 
@@ -334,36 +365,54 @@ class IslamicLibraryService {
     };
   }
 
+  async _translateCached(cacheMap, maxSize, cacheKey, text, lang) {
+    if (!text || !lang || lang === 'en' || lang === 'ar' || !this.translationService) return text;
+    if (cacheMap.has(cacheKey)) return cacheMap.get(cacheKey);
+    try {
+      const out = await this.translationService.translate(String(text), lang);
+      if (out && !out.startsWith(`[${lang.toUpperCase()}]`)) {
+        const clean = out.trim();
+        cacheMap.set(cacheKey, clean);
+        while (cacheMap.size > maxSize) {
+          const oldest = cacheMap.keys().next().value;
+          cacheMap.delete(oldest);
+        }
+        return clean;
+      }
+    } catch (_) {}
+    return text;
+  }
+
   getHadithBooks(lang = 'en') {
     this.ensureLoaded();
     return HADITH_COLLECTION_META.map((m) => ({
       ...m,
-      title: m.source === 'corpus' ? (getHadithBookName(m.id, lang) || m.title) : m.title,
+      title: getHadithBookName(m.id, lang) || m.title,
       count: m.source === 'corpus' ? ((this.hadithByBook.get(m.id) || []).length || m.count) : m.count
     }));
   }
 
-  getHadithCollection(bookId, { page = 1, pageSize = 20, query = '', lang = 'en' } = {}) {
+  async getHadithCollection(bookId, { page = 1, pageSize = 20, query = '', lang = 'en' } = {}) {
     this.ensureLoaded();
     const id = String(bookId || '').toLowerCase();
     const meta = HADITH_COLLECTION_META.find((m) => m.id === id);
     if (!meta) return null;
 
     let rawList = [];
+    const localizedBookName = getHadithBookName(id, lang) || meta.title;
     if (id === 'nawawi40') {
-      rawList = NAWAWI_40.map((h) => ({ book: 'nawawi40', number: h.n, title: h.title, grade: h.grade, refLabel: h.ref, ar: h.ar, en: h.en }));
+      rawList = NAWAWI_40.map((h) => ({ book: 'nawawi40', number: h.n, title: h.title, grade: h.grade, refLabel: `${localizedBookName} #${h.n}`, ar: h.ar, en: h.en }));
     } else if (id === 'riyad') {
-      rawList = RIYAD_AS_SALIHIN.map((h) => ({ book: 'riyad', number: h.n, title: h.title, grade: h.grade, refLabel: h.ref, ar: h.ar, en: h.en }));
+      rawList = RIYAD_AS_SALIHIN.map((h) => ({ book: 'riyad', number: h.n, title: h.title, grade: h.grade, refLabel: `${localizedBookName} #${h.n}`, ar: h.ar, en: h.en }));
     } else if (id === 'hisn') {
-      rawList = HISN_AL_MUSLIM.map((h) => ({ book: 'hisn', number: h.n, title: h.title, grade: h.grade, refLabel: h.ref, ar: h.ar, en: h.en }));
+      rawList = HISN_AL_MUSLIM.map((h) => ({ book: 'hisn', number: h.n, title: h.title, grade: h.grade, refLabel: `${localizedBookName} #${h.n}`, ar: h.ar, en: h.en }));
     } else {
-      const bookName = getHadithBookName(id, lang) || meta.title;
       rawList = (this.hadithByBook.get(id) || []).map((h) => ({
         book: h.book,
         number: h.number,
         title: null,
         grade: h.grade === 'hasan' ? 'Hasan' : 'Sahih',
-        refLabel: `${bookName} #${h.number}`,
+        refLabel: `${localizedBookName} #${h.number}`,
         ar: h.ar,
         en: h.en
       }));
@@ -383,22 +432,64 @@ class IslamicLibraryService {
     const safePage = Math.max(1, Number(page) || 1);
     const safeSize = Math.min(50, Math.max(10, Number(pageSize) || 20));
     const start = (safePage - 1) * safeSize;
+    const slice = rawList.slice(start, start + safeSize);
+
+    const needsTranslation = lang && lang !== 'en' && lang !== 'ar' && this.translationService;
+    const items = needsTranslation
+      ? await Promise.all(
+          slice.map(async (item) => {
+            const [translated, translatedTitle] = await Promise.all([
+              this._translateCached(this.hadithTranslationCache, 3000, `hd:${id}:${item.number}:${lang}`, item.en, lang),
+              item.title
+                ? this._translateCached(this.hadithTranslationCache, 3000, `hdt:${id}:${item.number}:${lang}`, item.title, lang)
+                : Promise.resolve(item.title)
+            ]);
+            return { ...item, title: translatedTitle, translated };
+          })
+        )
+      : slice.map((item) => ({ ...item, translated: lang === 'ar' && item.ar ? item.ar : item.en }));
 
     return {
       collection: {
         ...meta,
-        title: meta.source === 'corpus' ? (getHadithBookName(id, lang) || meta.title) : meta.title
+        title: localizedBookName
       },
       page: safePage,
       pageSize: safeSize,
       total: rawList.length,
       hasMore: start + safeSize < rawList.length,
-      items: rawList.slice(start, start + safeSize)
+      items
     };
   }
 
-  getCuratedBook(bookId) {
-    return CURATED_BOOKS[String(bookId || '')] || null;
+  async getCuratedBook(bookId, lang = 'en') {
+    const base = CURATED_BOOKS[String(bookId || '')] || null;
+    if (!base) return null;
+    if (!lang || lang === 'en' || lang === 'ar' || !this.translationService) {
+      return base;
+    }
+    const locBook = (CATALOG_LOCALE[lang] && CATALOG_LOCALE[lang].books && CATALOG_LOCALE[lang].books[base.id]) || null;
+    const [title, subtitle] = await Promise.all([
+      locBook?.title || this._translateCached(this.bookTranslationCache, 1500, `bk:${base.id}:t:${lang}`, base.title, lang),
+      locBook?.subtitle || this._translateCached(this.bookTranslationCache, 1500, `bk:${base.id}:s:${lang}`, base.subtitle, lang)
+    ]);
+    // Translate first 30 chapters on demand (covers all curated books cleanly; 99 Names keeps Arabic + translated meaning)
+    const chapters = await Promise.all(
+      base.chapters.map(async (ch, idx) => {
+        if (idx >= 30 && base.chapters.length > 40) {
+          return ch;
+        }
+        const [cTitle, cBody, cCat] = await Promise.all([
+          this._translateCached(this.bookTranslationCache, 1500, `ch:${base.id}:${ch.id}:t:${lang}`, ch.title, lang),
+          this._translateCached(this.bookTranslationCache, 1500, `ch:${base.id}:${ch.id}:b:${lang}`, ch.body, lang),
+          ch.category
+            ? this._translateCached(this.bookTranslationCache, 1500, `ch:${base.id}:${ch.id}:c:${lang}`, ch.category, lang)
+            : Promise.resolve(ch.category)
+        ]);
+        return { ...ch, title: cTitle, body: cBody, category: cCat };
+      })
+    );
+    return { ...base, title, subtitle, badge: locBook?.badge || base.badge, chapters };
   }
 
   async searchLibrary({ query = '', genre = 'all', limit = 15 } = {}) {

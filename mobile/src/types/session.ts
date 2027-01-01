@@ -79,6 +79,24 @@ export interface RecentRead {
   openedAt: number;
 }
 
+export interface FavoriteItem {
+  key: string;
+  type: 'quran' | 'hadith' | 'book';
+  id: string;
+  title: string;
+  subtitle?: string;
+  arabicTitle?: string;
+  addedAt: number;
+}
+
+export interface SavedAiChat {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: Array<Record<string, any>>;
+}
+
 export interface UserPreferences {
   language: string;
   uiLanguage: string;

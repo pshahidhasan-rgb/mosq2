@@ -221,6 +221,7 @@ import type {
   LibraryShelf,
   MadhhabCode,
   QuranAyahItem,
+  ResearchResult,
   SurahSummary,
 } from '../types/superapp';
 
@@ -312,9 +313,13 @@ export async function fetchHadithCollection(
   return fetchJson(`${base}/api/library/hadith/book/${encodeURIComponent(bookId)}?${params.toString()}`);
 }
 
-export async function fetchCuratedBook(serverUrl: string, bookId: string): Promise<CuratedBook> {
+export async function fetchCuratedBook(serverUrl: string, bookId: string, lang = 'en'): Promise<CuratedBook> {
   const base = normalizeServerUrl(serverUrl);
-  const res = await fetchJson<{ book: CuratedBook }>(`${base}/api/library/book/${encodeURIComponent(bookId)}`);
+  const res = await fetchJson<{ book: CuratedBook }>(
+    `${base}/api/library/book/${encodeURIComponent(bookId)}?lang=${encodeURIComponent(lang)}`,
+    undefined,
+    22000
+  );
   return res.book;
 }
 
@@ -459,12 +464,37 @@ export async function postHalalScan(
     mimeType?: string;
     ingredientsText?: string;
     barcode?: string;
+    userQuery?: string;
+    enableWebSearch?: boolean;
     madhhab: MadhhabCode;
     language: string;
   }
 ): Promise<HalalScanResult & { entitlement?: Entitlement }> {
   const base = normalizeServerUrl(serverUrl);
-  return postAiJson(`${base}/api/ai/halal-scan`, payload, 28000);
+  return postAiJson(`${base}/api/ai/halal-scan`, payload, 30000);
+}
+
+export async function postAiResearch(
+  serverUrl: string,
+  payload: {
+    query: string;
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    focus?: string;
+    madhhab: MadhhabCode;
+    language: string;
+  }
+): Promise<ResearchResult> {
+  const base = normalizeServerUrl(serverUrl);
+  return postAiJson(`${base}/api/ai/research`, payload, 30000);
+}
+
+export async function fetchInviteQr(
+  serverUrl: string,
+  code?: string
+): Promise<{ inviteUrl: string; dataUrl: string }> {
+  const base = normalizeServerUrl(serverUrl);
+  const q = code ? `?code=${encodeURIComponent(code)}` : '';
+  return fetchJson(`${base}/api/invite/qr${q}`, undefined, 10000);
 }
 
 export async function postKhutbahDigest(

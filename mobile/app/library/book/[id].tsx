@@ -42,7 +42,7 @@ export default function CuratedBookReaderScreen() {
 
   useEffect(() => {
     setLoading(true);
-    fetchCuratedBook(preferences.serverUrl, String(id || ''))
+    fetchCuratedBook(preferences.serverUrl, String(id || ''), preferences.language)
       .then((b) => {
         setBook(b);
         if (b) {
@@ -58,7 +58,7 @@ export default function CuratedBookReaderScreen() {
       .catch(() => setBook(null))
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, preferences.serverUrl]);
+  }, [id, preferences.serverUrl, preferences.language]);
 
   const categories = book
     ? Array.from(new Set(['All', ...book.chapters.map((c) => c.category || '').filter(Boolean)]))

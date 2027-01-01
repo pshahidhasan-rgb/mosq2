@@ -157,6 +157,7 @@ export interface SurahSummary {
   nameEn: string;
   localizedName: string;
   revelation: string;
+  localizedRevelation?: string;
   ayahCount: number;
 }
 
@@ -176,6 +177,7 @@ export interface HadithEntry {
   refLabel: string;
   ar: string;
   en: string;
+  translated?: string;
 }
 
 export interface CuratedChapter {
@@ -247,13 +249,26 @@ export interface DebaterMessage {
 }
 
 export interface HalalScanResult {
-  status: 'HALAL' | 'DOUBTFUL' | 'HARAM' | 'UNKNOWN';
+  status: 'HALAL' | 'DOUBTFUL' | 'HARAM' | 'NEUTRAL' | 'UNKNOWN';
+  category?: string;
   productName: string;
   extractedText?: string;
   summary: string;
   flaggedIngredients: Array<{ name: string; status: string; reason: string }>;
   safeHighlights: string[];
+  sources?: Array<{ type: string; label: string; snippet: string }>;
   madhhab?: string;
+  provider?: string;
+}
+
+export interface ResearchResult {
+  title: string;
+  summary: string;
+  sections: Array<{ heading: string; body: string }>;
+  classicalSources: Array<{ label: string; snippet: string; type?: string }>;
+  webSources: Array<{ title: string; snippet: string; url?: string }>;
+  studyQuestions: string[];
+  followUpTopics: string[];
   provider?: string;
 }
 

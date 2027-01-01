@@ -231,6 +231,19 @@ test('All 11 locale files match English keys and placeholder tokens', () => {
       }
     }
     assert.equal(badVars.length, 0, `Locale ${code} placeholder mismatch: ${badVars.slice(0, 5).join('; ')}`);
+
+    // Strict script-purity guard: no Devanagari letters in bn/ur, no Bengali in non-bn locales
+    const scriptLeaks = [];
+    for (const k of enKeys) {
+      const val = String(dict[k]);
+      if ((code === 'bn' || code === 'ur') && /[\u0900-\u0963\u0966-\u097F]/.test(val)) {
+        scriptLeaks.push(`${k}: devanagari leak`);
+      }
+      if (code !== 'bn' && /[\u0980-\u09FF]/.test(val)) {
+        scriptLeaks.push(`${k}: bengali leak`);
+      }
+    }
+    assert.equal(scriptLeaks.length, 0, `Locale ${code} script leak: ${scriptLeaks.join(', ')}`);
   }
 });
 

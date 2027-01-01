@@ -429,16 +429,53 @@ class LlmGateway {
     return null;
   }
 
+  async chatWithWebSearch({ systemPrompt = '', messages = [], temperature = 0.25, maxTokens = 1000, timeoutMs = 18000, jsonMode = false } = {}) {
+    const normalized = this._normalizeMessages(messages);
+    if (normalized.length === 0) return null;
+    if (this.geminiKey) {
+      const contents = normalized.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }]
+      }));
+      const generationConfig = { temperature, maxOutputTokens: maxTokens };
+      if (jsonMode) generationConfig.responseMimeType = 'application/json';
+      for (const model of this.geminiModels) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`;
+        const body = { contents, tools: [{ google_search: {} }], generationConfig };
+        if (systemPrompt) body.systemInstruction = { parts: [{ text: systemPrompt }] };
+        const data = await fetchJsonTimeout(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, timeoutMs);
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const text = parts.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('').trim();
+        if (text) return { text, provider: 'gemini-web', model, grounded: Boolean(data?.candidates?.[0]?.groundingMetadata) };
+      }
+    }
+    return this.chat({ systemPrompt, messages: normalized, temperature, maxTokens, timeoutMs, jsonMode });
+  }
+
   async transcribeAudio({ audioBase64 = '', mimeType = 'audio/m4a', sourceLang = 'auto' } = {}) {
     const cleanB64 = String(audioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
     if (!cleanB64) return null;
 
-    // 1. Gemini Direct Native Audio Transcription (handles Arabic, Urdu, Turkish, Bengali, English, etc.)
+    const LANG_LABELS = {
+      en: 'English',
+      ar: 'Arabic',
+      ur: 'Urdu',
+      bn: 'Bengali',
+      tr: 'Turkish',
+      uz: 'Uzbek',
+      fr: 'French',
+      zh: 'Simplified Chinese (Mandarin)',
+      'zh-TW': 'Traditional Chinese',
+      id: 'Indonesian',
+      so: 'Somali'
+    };
+
+    // 1. Gemini Direct Native Audio Transcription (handles Arabic, Chinese, Urdu, Turkish, Bengali, English, etc.)
     if (this.geminiKey) {
       const langHint =
         sourceLang && sourceLang !== 'auto'
-          ? `The speaker is likely speaking ${sourceLang}.`
-          : 'Auto-detect the spoken language (often Arabic, Urdu, English, Turkish, Bengali, or Malay/Indonesian).';
+          ? `The speaker is speaking ${LANG_LABELS[sourceLang] || sourceLang}. Transcribe strictly in ${LANG_LABELS[sourceLang] || sourceLang}.`
+          : 'Auto-detect the spoken language accurately (could be English, Chinese, Arabic, Urdu, Turkish, Bengali, French, Uzbek, Indonesian, Somali, etc.).';
       for (const model of this.geminiModels) {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.geminiKey)}`;
         const data = await fetchJsonTimeout(

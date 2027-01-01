@@ -101,9 +101,10 @@ function scanIngredientsLocally(rawText = '') {
 }
 
 class IslamicAiService {
-  constructor({ llmGateway, islamicLibraryService }) {
+  constructor({ llmGateway, islamicLibraryService, webSearchService = null }) {
     this.llm = llmGateway;
     this.library = islamicLibraryService;
+    this.webSearch = webSearchService;
   }
 
   async askScholar({ question = '', history = [], madhhab = 'general', language = 'en' } = {}) {
@@ -279,12 +280,23 @@ class IslamicAiService {
     };
   }
 
-  async analyzeHalal({ imageBase64 = '', mimeType = 'image/jpeg', ingredientsText = '', barcode = '', madhhab = 'general', language = 'en' } = {}) {
+  async analyzeHalal({
+    imageBase64 = '',
+    mimeType = 'image/jpeg',
+    ingredientsText = '',
+    barcode = '',
+    userQuery = '',
+    madhhab = 'general',
+    language = 'en',
+    enableWebSearch = true
+  } = {}) {
     const langName = LANG_NAMES[language] || 'English';
     const schoolLabel = MADHHAB_LABELS[madhhab] || MADHHAB_LABELS.general;
+    const cleanQuery = String(userQuery || '').trim().slice(0, 600);
     let productName = '';
     let resolvedText = String(ingredientsText || '').trim();
     let provider = 'local-additive-db';
+    const sources = [];
 
     // 1. Optional Barcode Lookup via free OpenFoodFacts API
     if (barcode && /^[0-9]{6,18}$/.test(String(barcode).trim())) {
@@ -309,64 +321,142 @@ class IslamicAiService {
       } catch (_) {}
     }
 
-    // 2. Vision OCR path (Gemini Direct Multimodal primary -> MixRoute fallback)
+    // Gather optional classical (Quran/Hadith/Qaf.ai) + live web context for typed or product queries
+    const searchSeed = cleanQuery || productName || (resolvedText && resolvedText.length < 120 ? resolvedText : '');
+    let contextText = '';
+    if (enableWebSearch && searchSeed && searchSeed.length >= 3) {
+      try {
+        const [libRes, webRes] = await Promise.all([
+          this.library ? this.library.searchLibrary({ query: searchSeed, genre: 'all', limit: 3 }).catch(() => ({ results: [] })) : Promise.resolve({ results: [] }),
+          this.webSearch ? this.webSearch.searchWeb(`${searchSeed} halal islamic`, 3).catch(() => []) : Promise.resolve([])
+        ]);
+        const libItems = Array.isArray(libRes?.results) ? libRes.results : [];
+        for (const r of libItems.slice(0, 3)) {
+          sources.push({ type: 'classical', label: r.refLabel, snippet: String(r.en || '').slice(0, 180) });
+        }
+        if (Array.isArray(webRes)) {
+          for (const w of webRes.slice(0, 3)) {
+            sources.push({ type: 'web', label: w.title, snippet: String(w.snippet || '').slice(0, 180) });
+          }
+        }
+        if (sources.length > 0) {
+          contextText = '\nVerified Reference Context:\n' + sources.map((s, i) => `[${i + 1}] (${s.type}) ${s.label}: ${s.snippet}`).join('\n');
+        }
+      } catch (_) {}
+    }
+
+    // 2. Universal Vision Path (handles food labels, products, everyday photos, people, scenes!)
     if (imageBase64) {
       const visionPrompt = [
-        `You are a strict Halal food ingredient analyst (${schoolLabel}). Respond in ${langName}.`,
-        'Read the ingredient list from the photo carefully. Check EVERY ingredient and E-number for Haram (pork, lard, carmine E120, added alcohol, non-halal enzymes) or Doubtful/Mashbooh (gelatin E441, mono-/diglycerides E471, L-cysteine E920, shellac E904, whey/animal rennet, natural flavors, vanilla extract).',
+        `You are the NoorPath Universal Islamic AI Scanner (${schoolLabel}). Respond strictly in ${langName}.`,
+        'Carefully examine the uploaded photo (and any user question).',
+        'Step 1: Identify what the image actually depicts (`category`: "food_label" | "product" | "everyday_scene" | "islamic_question" | "other").',
+        'Step 2: Apply the RIGHT verdict:',
+        '  - Food, drink, cosmetic, medicine, or ingredient label: check every ingredient/E-number strictly for HARAM (pork, lard, carmine E120, added alcohol, non-halal enzymes), DOUBTFUL/Mashbooh (gelatin E441, E471, E920, shellac E904, whey/animal rennet, natural flavors, vanilla extract), or HALAL.',
+        '  - General object, brand, book, clothing, symbol, or activity: assess Islamic permissibility thoughtfully (HALAL, DOUBTFUL, HARAM, or NEUTRAL).',
+        '  - Everyday neutral scene (e.g., a photo of a friend/person, room, nature, pet, laptop, street): respond warmly, politely, and neutrally with status "NEUTRAL". Describe what you see briefly and give a kind, appropriate neutral comment (never mark a normal person or everyday scene as DOUBTFUL or UNKNOWN!).',
+        contextText,
         'Return strict JSON:',
-        '{"status":"HALAL|DOUBTFUL|HARAM|UNKNOWN","productName":"string","extractedText":"string","summary":"concise explanation","flaggedIngredients":[{"name":"string","status":"HARAM|DOUBTFUL","reason":"string"}],"safeHighlights":["string"]}'
-      ].join('\n');
+        '{"status":"HALAL|DOUBTFUL|HARAM|NEUTRAL|UNKNOWN","category":"food_label|product|everyday_scene|islamic_question|other","productName":"short title of what is shown","extractedText":"ingredients text if visible, else empty string","summary":"2-4 clear, helpful sentences","flaggedIngredients":[{"name":"string","status":"HARAM|DOUBTFUL","reason":"string"}],"safeHighlights":["string"]}'
+      ].filter(Boolean).join('\n');
 
       const vRes = await this.llm.visionJson({
         systemPrompt: visionPrompt,
-        userPrompt: 'Analyze this product ingredient label for Halal compliance.',
+        userPrompt: cleanQuery || 'Examine this photo carefully and provide the appropriate Islamic guidance or neutral comment.',
         imageBase64,
         mimeType,
-        maxTokens: 1000,
-        timeoutMs: 22000
+        maxTokens: 1100,
+        timeoutMs: 24000
       });
 
       if (vRes && vRes.json) {
         const j = vRes.json;
-        const localCheck = scanIngredientsLocally(j.extractedText || resolvedText);
-        // Deterministic safety net: never downgrade a locally detected HARAM additive to HALAL
-        let finalStatus = String(j.status || localCheck.verdict).toUpperCase();
-        if (localCheck.verdict === 'HARAM') finalStatus = 'HARAM';
-        else if (localCheck.verdict === 'DOUBTFUL' && finalStatus === 'HALAL') finalStatus = 'DOUBTFUL';
-
+        const category = String(j.category || 'other');
+        const isFoodOrLabel = category === 'food_label' || Boolean(j.extractedText && j.extractedText.length > 15);
+        let finalStatus = String(j.status || 'NEUTRAL').toUpperCase();
         const mergedFlags = Array.isArray(j.flaggedIngredients) ? [...j.flaggedIngredients] : [];
-        for (const lf of localCheck.flagged) {
-          const existingIdx = mergedFlags.findIndex((f) => String(f.name || '').toLowerCase().includes(lf.name.toLowerCase()));
-          if (existingIdx >= 0) {
-            if (lf.status === 'HARAM') mergedFlags[existingIdx].status = 'HARAM';
-          } else {
-            mergedFlags.push({ name: lf.name, status: lf.status, reason: lf.reason });
+
+        // Only apply food E-number deterministic floor when actual ingredient text exists
+        if (isFoodOrLabel) {
+          const localCheck = scanIngredientsLocally(j.extractedText || resolvedText);
+          if (localCheck.verdict === 'HARAM') finalStatus = 'HARAM';
+          else if (localCheck.verdict === 'DOUBTFUL' && finalStatus === 'HALAL') finalStatus = 'DOUBTFUL';
+          for (const lf of localCheck.flagged) {
+            const existingIdx = mergedFlags.findIndex((f) => String(f.name || '').toLowerCase().includes(lf.name.toLowerCase()));
+            if (existingIdx >= 0) {
+              if (lf.status === 'HARAM') mergedFlags[existingIdx].status = 'HARAM';
+            } else {
+              mergedFlags.push({ name: lf.name, status: lf.status, reason: lf.reason });
+            }
           }
         }
 
+        if (!['HALAL', 'DOUBTFUL', 'HARAM', 'NEUTRAL', 'UNKNOWN'].includes(finalStatus)) {
+          finalStatus = isFoodOrLabel ? 'DOUBTFUL' : 'NEUTRAL';
+        }
+
         return {
-          status: ['HALAL', 'DOUBTFUL', 'HARAM', 'UNKNOWN'].includes(finalStatus) ? finalStatus : 'DOUBTFUL',
-          productName: j.productName || productName || 'Scanned Product',
+          status: finalStatus,
+          category,
+          productName: j.productName || productName || (finalStatus === 'NEUTRAL' ? 'Image Overview' : 'Scanned Item'),
           extractedText: j.extractedText || resolvedText,
-          summary: j.summary || 'Ingredient analysis completed.',
+          summary: j.summary || 'Analysis completed.',
           flaggedIngredients: mergedFlags,
           safeHighlights: Array.isArray(j.safeHighlights) ? j.safeHighlights.slice(0, 6) : [],
+          sources,
           madhhab,
           provider: vRes.provider
         };
       }
     }
 
-    // 3. Deterministic Local Scan + Optional AI Breakdown on Ingredients Text
+    // 3. Universal Typed Question Path (when no ingredients/barcode pasted, user asked anything directly)
+    if (cleanQuery && !resolvedText && !barcode) {
+      const qPrompt = [
+        `You are the NoorPath Universal Islamic AI Scanner (${schoolLabel}). Respond strictly in ${langName}.`,
+        'Answer the user’s question about any food, product, brand, practice, object, or everyday situation with balance, wisdom, and clear Islamic sourcing.',
+        'If it is a neutral everyday topic with no prohibition, set status to "NEUTRAL" or "HALAL".',
+        'Return strict JSON:',
+        '{"status":"HALAL|DOUBTFUL|HARAM|NEUTRAL|UNKNOWN","category":"food_label|product|everyday_scene|islamic_question|other","productName":"short title","summary":"3-4 clear sentences grounded in sources","flaggedIngredients":[{"name":"string","status":"HARAM|DOUBTFUL","reason":"string"}],"safeHighlights":["string"]}',
+        contextText
+      ].filter(Boolean).join('\n');
+
+      const qRes = await this.llm.chatJson({
+        systemPrompt: qPrompt,
+        messages: [{ role: 'user', content: cleanQuery }],
+        temperature: 0.2,
+        maxTokens: 900,
+        timeoutMs: 18000
+      });
+
+      if (qRes && qRes.json) {
+        const j = qRes.json;
+        const st = String(j.status || 'NEUTRAL').toUpperCase();
+        return {
+          status: ['HALAL', 'DOUBTFUL', 'HARAM', 'NEUTRAL', 'UNKNOWN'].includes(st) ? st : 'NEUTRAL',
+          category: j.category || 'islamic_question',
+          productName: j.productName || cleanQuery.slice(0, 60),
+          extractedText: '',
+          summary: j.summary || 'Answer completed.',
+          flaggedIngredients: Array.isArray(j.flaggedIngredients) ? j.flaggedIngredients : [],
+          safeHighlights: Array.isArray(j.safeHighlights) ? j.safeHighlights.slice(0, 6) : [],
+          sources,
+          madhhab,
+          provider: qRes.provider
+        };
+      }
+    }
+
+    // 4. Deterministic Local Scan + Optional AI Breakdown on Ingredients Text
     const local = scanIngredientsLocally(resolvedText);
 
     if (resolvedText) {
       const textPrompt = [
         `You are a strict Halal food compliance assistant (${schoolLabel}). Respond in ${langName}.`,
         'Return strict JSON:',
-        '{"status":"HALAL|DOUBTFUL|HARAM|UNKNOWN","summary":"2-3 clear sentences","flaggedIngredients":[{"name":"string","status":"HARAM|DOUBTFUL","reason":"string"}],"safeHighlights":["string"]}'
-      ].join('\n');
+        '{"status":"HALAL|DOUBTFUL|HARAM|UNKNOWN","summary":"2-3 clear sentences","flaggedIngredients":[{"name":"string","status":"HARAM|DOUBTFUL","reason":"string"}],"safeHighlights":["string"]}',
+        contextText
+      ].filter(Boolean).join('\n');
 
       const aiRes = await this.llm.chatJson({
         systemPrompt: textPrompt,
@@ -392,11 +482,13 @@ class IslamicAiService {
         }
         return {
           status: ['HALAL', 'DOUBTFUL', 'HARAM', 'UNKNOWN'].includes(finalStatus) ? finalStatus : local.verdict,
+          category: 'food_label',
           productName: productName || 'Ingredient Check',
           extractedText: resolvedText,
           summary: aiRes.json.summary || (local.flagged.length > 0 ? 'Flagged ingredients require verification.' : 'No common Haram additives detected.'),
           flaggedIngredients: mergedFlags,
           safeHighlights: Array.isArray(aiRes.json.safeHighlights) ? aiRes.json.safeHighlights.slice(0, 6) : local.safe.map((s) => s.name),
+          sources,
           madhhab,
           provider: aiRes.provider
         };
@@ -405,6 +497,7 @@ class IslamicAiService {
 
     return {
       status: local.verdict,
+      category: 'food_label',
       productName: productName || 'Ingredient Check',
       extractedText: resolvedText,
       summary:
@@ -414,11 +507,115 @@ class IslamicAiService {
           ? 'Contains Mashbooh (doubtful) additives — check for a trusted Halal certification or plant-based label.'
           : local.verdict === 'HALAL'
           ? 'No commonly restricted E-numbers or Haram ingredients detected in our offline database. Always double-check full packaging.'
-          : 'No ingredients were found for this scan. Try photographing the ingredients label or pasting the text directly.',
+          : 'No ingredients were found for this scan. Try taking a photo, asking a question, or pasting ingredients directly.',
       flaggedIngredients: local.flagged.map((f) => ({ name: f.name, status: f.status, reason: f.reason })),
       safeHighlights: local.safe.map((s) => `${s.name}${s.code ? ` (${s.code})` : ''}`),
+      sources,
       madhhab,
       provider
+    };
+  }
+
+  async askResearch({ query = '', history = [], focus = 'all', madhhab = 'general', language = 'en' } = {}) {
+    const cleanQ = String(query || '').trim().slice(0, 1000);
+    if (!cleanQ) {
+      throw new Error('Research topic or question is required');
+    }
+    const langName = LANG_NAMES[language] || 'English';
+    const schoolLabel = MADHHAB_LABELS[madhhab] || MADHHAB_LABELS.general;
+
+    const [libRes, webRes] = await Promise.all([
+      this.library
+        ? this.library.searchLibrary({ query: cleanQ, genre: focus || 'all', limit: 8 }).catch(() => ({ results: [] }))
+        : Promise.resolve({ results: [] }),
+      this.webSearch ? this.webSearch.searchWeb(cleanQ, 4).catch(() => []) : Promise.resolve([])
+    ]);
+
+    const libItems = Array.isArray(libRes?.results) ? libRes.results : [];
+    const webItems = Array.isArray(webRes) ? webRes : [];
+
+    const classicalBlock = libItems.length > 0
+      ? libItems.map((r, i) => `[C${i + 1}] ${r.refLabel}: ${String(r.en || '').slice(0, 280)}`).join('\n')
+      : 'None retrieved locally — rely only on universally verified Quran/Hadith principles without inventing numbers.';
+    const webBlock = webItems.length > 0
+      ? webItems.map((w, i) => `[W${i + 1}] ${w.title}: ${String(w.snippet || '').slice(0, 240)}`).join('\n')
+      : 'No live web snippets available.';
+
+    const systemPrompt = [
+      'You are the NoorPath AI Islamic Research & Study Assistant — an editorial, scholarly study guide blending classical texts (Qur’an, Sahihayn, Kutub al-Sittah, classical Tafsir/Fiqh) with modern educational context.',
+      `Respond strictly in ${langName}. Preferred lens: ${schoolLabel}.`,
+      'Never fabricate Hadith numbers or verse quotes. Stay warm, structured, balanced, and deeply readable.',
+      '',
+      'Classical Retrieved Sources:',
+      classicalBlock,
+      '',
+      'Web Reference Snippets:',
+      webBlock,
+      '',
+      'Return strict JSON with this exact shape:',
+      '{',
+      '  "title": "concise editorial title",',
+      '  "summary": "2-3 sentence executive summary",',
+      '  "sections": [{"heading": "section heading", "body": "clear paragraph or bullet points"}],',
+      '  "studyQuestions": ["reflection question 1", "reflection question 2"],',
+      '  "followUpTopics": ["suggested deep-dive topic 1", "suggested deep-dive topic 2", "topic 3"]',
+      '}'
+    ].join('\n');
+
+    const messages = [];
+    if (Array.isArray(history)) {
+      for (const h of history.slice(-6)) {
+        if (h && h.role && h.content) {
+          messages.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content).slice(0, 700) });
+        }
+      }
+    }
+    messages.push({ role: 'user', content: cleanQ });
+
+    const aiRes = await this.llm.chatJson({
+      systemPrompt,
+      messages,
+      temperature: 0.3,
+      maxTokens: 1300,
+      timeoutMs: 22000
+    });
+
+    const classicalSources = libItems.slice(0, 6).map((r) => ({
+      label: r.refLabel,
+      snippet: String(r.en || '').slice(0, 220),
+      type: r.type
+    }));
+    const webSources = webItems.slice(0, 4).map((w) => ({
+      title: w.title,
+      snippet: String(w.snippet || '').slice(0, 200),
+      url: w.url || ''
+    }));
+
+    const j = aiRes && aiRes.json;
+    if (j && (j.summary || Array.isArray(j.sections))) {
+      return {
+        title: j.title || cleanQ.slice(0, 70),
+        summary: j.summary || '',
+        sections: Array.isArray(j.sections) ? j.sections.slice(0, 5) : [],
+        classicalSources,
+        webSources,
+        studyQuestions: Array.isArray(j.studyQuestions) ? j.studyQuestions.slice(0, 3) : [],
+        followUpTopics: Array.isArray(j.followUpTopics) ? j.followUpTopics.slice(0, 4) : [],
+        provider: aiRes.provider
+      };
+    }
+
+    return {
+      title: cleanQ.slice(0, 70),
+      summary: classicalSources.length > 0
+        ? `Retrieved ${classicalSources.length} verified classical source(s) and ${webSources.length} reference snippet(s) for your study.`
+        : 'AI synthesis is temporarily busy — try again in a moment or narrow your search topic.',
+      sections: classicalSources.slice(0, 3).map((s) => ({ heading: s.label, body: s.snippet })),
+      classicalSources,
+      webSources,
+      studyQuestions: ['What core principle ties these sources together?'],
+      followUpTopics: [],
+      provider: aiRes ? aiRes.provider : 'sources-only'
     };
   }
 

@@ -518,19 +518,30 @@ class SonioxGateManager extends EventEmitter {
       }
     };
     const sourceEntry = this.sessionSourceLanguages.get(sessionId || 'default');
+    const isPersonal = Boolean(sourceEntry && sourceEntry.isPersonal);
     const sourceLang = sourceEntry ? sourceEntry.lang : 'auto';
     const normSource = sourceLang === 'auto' ? 'auto' : (SONIOX_LANG_MAP[sourceLang] || sourceLang);
-    // Personal sessions with matching source & target languages run pure transcription (no 400 error)
-    if (sourceEntry && sourceEntry.isPersonal) {
+    // Personal Live Translate sessions: remove Arabic Khutbah bias for auto & non-Arabic languages,
+    // and lock language_hints_strict=true when a specific spoken language (e.g. zh, en, bn) is selected.
+    if (isPersonal) {
       if (normSource === 'auto') {
         config.enable_language_identification = true;
-      } else if (normSource === sonioxLang) {
-        delete config.translation;
+        delete config.context;
+      } else {
+        config.language_hints = [normSource];
+        config.language_hints_strict = true;
+        if (normSource !== 'ar') {
+          delete config.context;
+        }
+        if (normSource === sonioxLang) {
+          delete config.translation;
+        }
       }
-    }
-    const hints = this.getSourceLanguageHints(sessionId);
-    if (hints && hints.length > 0) {
-      config.language_hints = hints;
+    } else {
+      const hints = this.getSourceLanguageHints(sessionId);
+      if (hints && hints.length > 0) {
+        config.language_hints = hints;
+      }
     }
     return config;
   }

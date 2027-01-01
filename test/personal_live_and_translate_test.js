@@ -136,7 +136,54 @@ async function run() {
     assert.notStrictEqual(liveData2.sessionId, liveData.sessionId);
     assert.strictEqual(liveData2.demo, true);
 
-    console.log('ALL TRANSLATE TEXT & PERSONAL LIVE TESTS PASSED!');
+    // 6. Verify Soniox personal zh config has strict language hint and ZERO Arabic Khutbah bias
+    const sonioxService = require('../server/services/sonioxService');
+    sonioxService.setSourceLanguage('pl-zh-test', 'zh', { isPersonal: true });
+    const zhCfg = sonioxService.buildConfig('en', 'pl-zh-test');
+    assert.deepStrictEqual(zhCfg.language_hints, ['zh'], 'Personal zh must lock language_hints to [zh]');
+    assert.strictEqual(zhCfg.language_hints_strict, true, 'Personal zh must enable language_hints_strict');
+    assert.strictEqual(zhCfg.context, undefined, 'Personal zh must NOT inject Arabic Khutbah context terms');
+
+    sonioxService.setSourceLanguage('pl-auto-test', 'auto', { isPersonal: true });
+    const autoCfg = sonioxService.buildConfig('en', 'pl-auto-test');
+    assert.strictEqual(autoCfg.enable_language_identification, true, 'Personal auto must enable language identification');
+    assert.strictEqual(autoCfg.language_hints, undefined, 'Personal auto must NOT force language_hints');
+    assert.strictEqual(autoCfg.context, undefined, 'Personal auto must NOT inject Arabic Khutbah context terms');
+
+    // 7. Verify Six Great Books appear first in Hadith shelf & Bengali localization
+    const catBnRes = await fetch(`${BASE}/api/library/catalog?lang=bn`);
+    const catBn = await catBnRes.json();
+    const hadithShelf = catBn.shelves.find((s) => s.id === 'hadith');
+    assert.strictEqual(hadithShelf.items[0].id, 'bukhari');
+    assert.strictEqual(hadithShelf.items[1].id, 'muslim');
+    assert.strictEqual(hadithShelf.items[2].id, 'abudawud');
+    assert.strictEqual(hadithShelf.items[3].id, 'tirmidhi');
+    assert.strictEqual(hadithShelf.items[4].id, 'nasai');
+    assert.strictEqual(hadithShelf.items[5].id, 'ibnmajah');
+    assert.ok(/[\u0980-\u09FF]/.test(hadithShelf.title), 'Hadith shelf title should be in Bengali');
+
+    const surahsBnRes = await fetch(`${BASE}/api/library/quran/surahs?lang=bn`);
+    const surahsBn = await surahsBnRes.json();
+    assert.ok(/[\u0980-\u09FF]/.test(surahsBn.surahs[0].localizedName), 'Surah names should be localized in Bengali');
+
+    // 8. Verify Invite QR generator returns PNG data URL
+    const qrRes = await fetch(`${BASE}/api/invite/qr?code=TEST`);
+    const qrJson = await qrRes.json();
+    assert.strictEqual(qrJson.success, true);
+    assert.ok(qrJson.dataUrl.startsWith('data:image/png;base64,'));
+
+    // 9. Verify AI Research endpoint responds cleanly
+    const resRes = await fetch(`${BASE}/api/ai/research`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'Surah Al-Fatihah lessons', language: 'en' }),
+    });
+    assert.strictEqual(resRes.status, 200);
+    const resJson = await resRes.json();
+    assert.strictEqual(resJson.success, true);
+    assert.ok(resJson.summary || (resJson.sections && resJson.sections.length > 0));
+
+    console.log('ALL TRANSLATE TEXT, SONIOX ZH, LIBRARY BN, QR, RESEARCH & PERSONAL LIVE TESTS PASSED!');
   } finally {
     proc.kill('SIGTERM');
     await sleep(300);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -11,63 +11,118 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { HalalNativeAdCard } from '../../src/components/HalalNativeAdCard';
-import { useT } from '../../src/i18n/I18nContext';
-import { buildSuggestions, reorderShelvesByInterests } from '../../src/utils/recommendations';
-import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
 import type { Palette } from '../../src/constants/palettes';
 import { useApp } from '../../src/context/AppContext';
-import { fetchLibraryCatalog, searchIslamicLibrary } from '../../src/services/api';
-import type {
-  LearningTrack,
-  LibrarySearchResult,
-  LibraryShelf,
-  LibraryShelfItem,
-} from '../../src/types/superapp';
+import { useTheme, useThemedStyles } from '../../src/context/ThemeContext';
+import { useT } from '../../src/i18n/I18nContext';
+import { searchIslamicLibrary } from '../../src/services/api';
+import type { LibrarySearchResult } from '../../src/types/superapp';
 
-const SEARCH_GENRES = [
-  { id: 'all', label: 'All' },
-  { id: 'quran', label: 'Qur’an' },
-  { id: 'hadith', label: 'Hadith' },
-  { id: 'fiqh', label: 'Fiqh' },
-  { id: 'aqeedah', label: 'Aqeedah' },
-  { id: 'tafsir', label: 'Tafsir' },
-];
+interface CategoryCard {
+  id: string;
+  route: string;
+  titleKey: any;
+  subKey: any;
+  icon: string;
+  accent: string;
+  tint: string;
+}
 
 export default function LibraryScreen() {
-  const { colors: COLORS } = useTheme();
+  const { colors: COLORS, isDark } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
-  const { preferences, madhhab, recentReads } = useApp();
+  const { preferences } = useApp();
   const { t } = useT();
-
-  const [shelves, setShelves] = useState<LibraryShelf[]>([]);
-  const [tracks, setTracks] = useState<LearningTrack[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchGenre, setSearchGenre] = useState('all');
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<LibrarySearchResult[] | null>(null);
 
-  const loadCatalog = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = await fetchLibraryCatalog(preferences.serverUrl, preferences.language);
-      setShelves(data.shelves || []);
-      setTracks(data.learningTracks || []);
-    } catch {
-      setError('Could not load library catalog. Check server connection in Settings.');
-    } finally {
-      setLoading(false);
-    }
-  }, [preferences.language, preferences.serverUrl]);
+  const genres = [
+    { id: 'all', label: t('library.catAll') },
+    { id: 'quran', label: t('library.catQuran') },
+    { id: 'hadith', label: t('library.catHadith') },
+    { id: 'tafsir', label: t('library.catTafsir') },
+    { id: 'fiqh', label: t('library.catFiqh') },
+    { id: 'aqeedah', label: t('library.catAqeedah') },
+  ];
 
-  useEffect(() => {
-    loadCatalog();
-  }, [loadCatalog]);
+  const categories: CategoryCard[] = [
+    {
+      id: 'quran',
+      route: '/library/quran',
+      titleKey: 'library.catQuran',
+      subKey: 'library.catQuranSub',
+      icon: 'book',
+      accent: '#10b981',
+      tint: isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.11)',
+    },
+    {
+      id: 'hadith',
+      route: '/library/category/hadith',
+      titleKey: 'library.catHadith',
+      subKey: 'library.catHadithSub',
+      icon: 'document-text',
+      accent: '#f59e0b',
+      tint: isDark ? 'rgba(245, 158, 11, 0.16)' : 'rgba(245, 158, 11, 0.12)',
+    },
+    {
+      id: 'tafsir',
+      route: '/library/tafsir',
+      titleKey: 'library.catTafsir',
+      subKey: 'library.catTafsirSub',
+      icon: 'library',
+      accent: '#14b8a6',
+      tint: isDark ? 'rgba(20, 184, 166, 0.16)' : 'rgba(20, 184, 166, 0.11)',
+    },
+    {
+      id: 'aqeedah',
+      route: '/library/category/aqeedah',
+      titleKey: 'library.catAqeedah',
+      subKey: 'library.catAqeedahSub',
+      icon: 'sparkles',
+      accent: '#8b5cf6',
+      tint: isDark ? 'rgba(139, 92, 246, 0.18)' : 'rgba(139, 92, 246, 0.11)',
+    },
+    {
+      id: 'fiqh',
+      route: '/library/category/fiqh',
+      titleKey: 'library.catFiqh',
+      subKey: 'library.catFiqhSub',
+      icon: 'scale',
+      accent: '#3b82f6',
+      tint: isDark ? 'rgba(59, 130, 246, 0.18)' : 'rgba(59, 130, 246, 0.11)',
+    },
+    {
+      id: 'seerah',
+      route: '/library/category/seerah',
+      titleKey: 'library.catSeerah',
+      subKey: 'library.catSeerahSub',
+      icon: 'compass',
+      accent: '#f97316',
+      tint: isDark ? 'rgba(249, 115, 22, 0.17)' : 'rgba(249, 115, 22, 0.11)',
+    },
+    {
+      id: 'tazkiyah',
+      route: '/library/category/tazkiyah',
+      titleKey: 'library.catTazkiyah',
+      subKey: 'library.catTazkiyahSub',
+      icon: 'heart',
+      accent: '#ec4899',
+      tint: isDark ? 'rgba(236, 72, 153, 0.16)' : 'rgba(236, 72, 153, 0.1)',
+    },
+    {
+      id: 'explore',
+      route: '/library/category/explore',
+      titleKey: 'library.catExplore',
+      subKey: 'library.catExploreSub',
+      icon: 'globe',
+      accent: '#06b6d4',
+      tint: isDark ? 'rgba(6, 182, 212, 0.16)' : 'rgba(6, 182, 212, 0.1)',
+    },
+  ];
 
   const handleSearch = async () => {
     const q = searchQuery.trim();
@@ -77,7 +132,7 @@ export default function LibraryScreen() {
     }
     setSearching(true);
     try {
-      const res = await searchIslamicLibrary(preferences.serverUrl, q, searchGenre, 16);
+      const res = await searchIslamicLibrary(preferences.serverUrl, q, searchGenre, 18);
       setSearchResults(res);
     } catch {
       setSearchResults([]);
@@ -86,85 +141,19 @@ export default function LibraryScreen() {
     }
   };
 
-  const openShelfItem = (item: LibraryShelfItem) => {
-    if (item.type === 'quran') {
-      router.push('/library/quran');
-    } else if (item.type === 'hadith') {
-      router.push({ pathname: '/library/hadith/[book]', params: { book: item.id } });
-    } else {
-      router.push({ pathname: '/library/book/[id]', params: { id: item.id } });
-    }
-  };
-
-  const openTrack = (track: LearningTrack) => {
-    if (track.targetType === 'hadith') {
-      router.push({ pathname: '/library/hadith/[book]', params: { book: track.targetId } });
-    } else if (track.targetType === 'quran') {
-      router.push('/library/quran');
-    } else {
-      router.push({ pathname: '/library/book/[id]', params: { id: track.targetId } });
-    }
-  };
-
-  const orderedShelves = reorderShelvesByInterests(shelves, preferences.readingInterests);
-  const suggestedItems = buildSuggestions(shelves, preferences.readingInterests, madhhab, 6);
-
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>{t('library.title')}</Text>
         <Text style={styles.subtitle}>{t('library.subtitle')}</Text>
 
-        {suggestedItems.length > 0 && (
-          <View style={{ marginBottom: 14 }}>
-            <Text style={styles.sectionHeader}>✨ {t('library.suggestedTitle')}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackRow}>
-              {suggestedItems.map((it) => (
-                <TouchableOpacity
-                  key={`sug_${it.type}_${it.id}`}
-                  style={styles.trackCard}
-                  activeOpacity={0.85}
-                  onPress={() => openShelfItem(it as LibraryShelfItem)}
-                >
-                  <Text style={styles.trackSteps}>{it.badge}</Text>
-                  <Text style={styles.trackTitle} numberOfLines={1}>{it.title}</Text>
-                  <Text style={styles.trackSub} numberOfLines={2}>{it.subtitle}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        )}
-
-        {recentReads.length > 0 && (
-          <View style={{ marginBottom: 14 }}>
-            <Text style={styles.sectionHeader}>{t('library.continueTitle')}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackRow}>
-              {recentReads.slice(0, 5).map((rr) => (
-                <TouchableOpacity
-                  key={rr.key}
-                  style={styles.trackCard}
-                  onPress={() => {
-                    if (rr.type === 'quran') router.push({ pathname: '/library/surah/[num]', params: { num: rr.id } });
-                    else if (rr.type === 'hadith') router.push({ pathname: '/library/hadith/[book]', params: { book: rr.id } });
-                    else router.push({ pathname: '/library/book/[id]', params: { id: rr.id } });
-                  }}
-                >
-                  <Text style={styles.trackSteps}>{rr.type.toUpperCase()}</Text>
-                  <Text style={styles.trackTitle} numberOfLines={1}>{rr.title}</Text>
-                  {!!rr.subtitle && <Text style={styles.trackSub} numberOfLines={1}>{rr.subtitle}</Text>}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* Unified Search Bar */}
+        {/* Search Bar at Top */}
         <View style={styles.searchCard}>
           <View style={styles.searchRow}>
             <Ionicons name="search" size={18} color={COLORS.textMuted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search Qur’an, Hadith, Fiqh or topic…"
+              placeholder={t('library.searchPlaceholder')}
               placeholderTextColor={COLORS.textSubtle}
               value={searchQuery}
               onChangeText={(txt) => {
@@ -185,12 +174,12 @@ export default function LibraryScreen() {
               </TouchableOpacity>
             )}
             <TouchableOpacity style={styles.searchBtn} onPress={handleSearch}>
-              <Text style={styles.searchBtnText}>Go</Text>
+              <Text style={styles.searchBtnText}>{t('library.searchGo')}</Text>
             </TouchableOpacity>
           </View>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.genreRow}>
-            {SEARCH_GENRES.map((g) => (
+            {genres.map((g) => (
               <TouchableOpacity
                 key={g.id}
                 style={[styles.genreChip, searchGenre === g.id && styles.genreChipActive]}
@@ -204,18 +193,17 @@ export default function LibraryScreen() {
           </ScrollView>
         </View>
 
-        {/* Search Results Panel */}
+        {/* Search Results */}
         {searching ? (
           <View style={styles.stateBox}>
             <ActivityIndicator color={COLORS.emerald} />
-            <Text style={styles.stateText}>Searching Qur’an, Kutub al-Sittah & classical books…</Text>
+            <Text style={styles.stateText}>{t('common.loading')}</Text>
           </View>
         ) : searchResults !== null ? (
-          <View style={{ marginBottom: 16 }}>
-            <Text style={styles.shelfTitle}>Search Results ({searchResults.length})</Text>
+          <View style={styles.resultsWrap}>
             {searchResults.length === 0 ? (
               <View style={styles.stateBox}>
-                <Text style={styles.stateText}>No matches found. Try another keyword.</Text>
+                <Text style={styles.stateText}>{t('location.noResults')}</Text>
               </View>
             ) : (
               searchResults.map((res, idx) => (
@@ -247,207 +235,120 @@ export default function LibraryScreen() {
               ))
             )}
           </View>
-        ) : null}
-
-        {loading ? (
-          <View style={styles.stateBox}>
-            <ActivityIndicator color={COLORS.emerald} />
-            <Text style={styles.stateText}>Organizing authentic shelves…</Text>
-          </View>
-        ) : error ? (
-          <View style={styles.stateBox}>
-            <Text style={styles.stateText}>{error}</Text>
-            <TouchableOpacity style={styles.retryBtn} onPress={loadCatalog}>
-              <Text style={styles.retryText}>Retry</Text>
-            </TouchableOpacity>
-          </View>
         ) : (
-          <>
-            {/* Guided Anti-Overwhelm Learning Tracks */}
-            <Text style={styles.sectionHeader}>Guided Learning Tracks</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trackRow}>
-              {tracks.map((track) => (
-                <TouchableOpacity
-                  key={track.id}
-                  style={styles.trackCard}
-                  activeOpacity={0.85}
-                  onPress={() => openTrack(track)}
-                >
-                  <Text style={styles.trackSteps}>{track.steps} steps</Text>
-                  <Text style={styles.trackTitle}>{track.title}</Text>
-                  <Text style={styles.trackSub} numberOfLines={2}>
-                    {track.subtitle}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            {/* All 7 Ordered Scholarly Shelves */}
-            {orderedShelves.map((shelf, sIdx) => (
-              <View key={shelf.id} style={styles.shelfSection}>
-                <View style={styles.shelfHead}>
-                  <Text style={styles.shelfOrder}>#{shelf.order}</Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.shelfTitle}>{shelf.title}</Text>
-                    <Text style={styles.shelfSub}>{shelf.subtitle}</Text>
-                  </View>
+          /* Clean 2-Column Colorful Category Cards Grid */
+          <View style={styles.grid}>
+            {categories.map((cat) => (
+              <TouchableOpacity
+                key={cat.id}
+                style={[styles.catCard, { backgroundColor: cat.tint, borderColor: `${cat.accent}55` }]}
+                activeOpacity={0.84}
+                onPress={() => router.push(cat.route as any)}
+              >
+                <View style={[styles.catIconWrap, { backgroundColor: `${cat.accent}26` }]}>
+                  <Ionicons name={cat.icon as any} size={24} color={cat.accent} />
                 </View>
-
-                <View style={styles.shelfItems}>
-                  {shelf.items.map((item) => (
-                    <TouchableOpacity
-                      key={item.id}
-                      style={styles.itemCard}
-                      activeOpacity={0.82}
-                      onPress={() => openShelfItem(item)}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.badgeRow}>
-                          <View
-                            style={[
-                              styles.itemBadge,
-                              item.badge.includes('Start') || item.badge.includes('Ad-Free')
-                                ? styles.badgeGold
-                                : styles.badgeEmerald,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.itemBadgeText,
-                                item.badge.includes('Start') || item.badge.includes('Ad-Free')
-                                  ? { color: COLORS.goldLight }
-                                  : { color: COLORS.emeraldLight },
-                              ]}
-                            >
-                              {item.badge}
-                            </Text>
-                          </View>
-                          {!!item.arabicTitle && <Text style={styles.arTitle}>{item.arabicTitle}</Text>}
-                        </View>
-                        <Text style={styles.itemTitle}>{item.title}</Text>
-                        <Text style={styles.itemSub}>{item.subtitle}</Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-                    </TouchableOpacity>
-                  ))}
+                <Text style={styles.catTitle} numberOfLines={1}>
+                  {t(cat.titleKey)}
+                </Text>
+                <Text style={styles.catSub} numberOfLines={2}>
+                  {t(cat.subKey)}
+                </Text>
+                <View style={styles.catArrowRow}>
+                  <Ionicons name="arrow-forward-circle" size={18} color={cat.accent} />
                 </View>
-
-                {/* Respectful Inline Halal Ad between shelves (NOT inside pure Quran reader!) */}
-                {(sIdx === 1 || sIdx === 3) && (
-                  <HalalNativeAdCard placement="library" indexSeed={sIdx} />
-                )}
-              </View>
+              </TouchableOpacity>
             ))}
-          </>
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-const makeStyles = (COLORS: Palette) => StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: 15, paddingBottom: 32 },
-  title: { fontSize: 21, fontWeight: '800', color: COLORS.text },
-  subtitle: { fontSize: 12.5, color: COLORS.textMuted, marginTop: 2, marginBottom: 14, lineHeight: 18 },
-  searchCard: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 16,
-    padding: 10,
-    marginBottom: 16,
-    gap: 9,
-  },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  searchInput: { flex: 1, color: COLORS.text, fontSize: 14, paddingVertical: 6 },
-  searchBtn: { backgroundColor: COLORS.emerald, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 7 },
-  searchBtnText: { color: COLORS.bg, fontWeight: '800', fontSize: 13 },
-  genreRow: { gap: 6 },
-  genreChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 4.5,
-    borderRadius: 999,
-    backgroundColor: COLORS.bg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  genreChipActive: { backgroundColor: COLORS.emeraldMuted, borderColor: COLORS.emerald },
-  genreChipText: { fontSize: 11.5, fontWeight: '700', color: COLORS.textMuted },
-  genreChipTextActive: { color: COLORS.emeraldLight },
-  stateBox: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    padding: 18,
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  stateText: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center' },
-  retryBtn: { backgroundColor: COLORS.emerald, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 7 },
-  retryText: { color: COLORS.bg, fontWeight: '800', fontSize: 13 },
-  resultCard: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 13,
-    padding: 12,
-    marginTop: 8,
-    gap: 4,
-  },
-  resultTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  resultRef: { fontSize: 12.5, fontWeight: '800', color: COLORS.emeraldLight, flex: 1 },
-  resultType: { fontSize: 10, fontWeight: '800', color: COLORS.goldLight, marginLeft: 8 },
-  resultAr: { fontSize: 15, color: COLORS.textMuted, writingDirection: 'rtl', textAlign: 'right' },
-  resultBody: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 19 },
-  sectionHeader: { fontSize: 15, fontWeight: '800', color: COLORS.text, marginBottom: 9 },
-  trackRow: { gap: 10, paddingBottom: 6, marginBottom: 16 },
-  trackCard: {
-    width: 215,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: 15,
-    padding: 13,
-    gap: 4,
-  },
-  trackSteps: { fontSize: 10.5, fontWeight: '800', color: COLORS.goldLight, textTransform: 'uppercase' },
-  trackTitle: { fontSize: 14.5, fontWeight: '800', color: COLORS.text },
-  trackSub: { fontSize: 12, color: COLORS.textMuted, lineHeight: 17 },
-  shelfSection: { marginBottom: 16 },
-  shelfHead: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 8 },
-  shelfOrder: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    backgroundColor: COLORS.emeraldMuted,
-    color: COLORS.emeraldLight,
-    textAlign: 'center',
-    lineHeight: 28,
-    fontWeight: '800',
-    fontSize: 12,
-  },
-  shelfTitle: { fontSize: 16, fontWeight: '800', color: COLORS.text },
-  shelfSub: { fontSize: 11.5, color: COLORS.textMuted },
-  shelfItems: { gap: 8 },
-  itemCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    padding: 13,
-  },
-  badgeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
-  itemBadge: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
-  badgeEmerald: { backgroundColor: COLORS.emeraldMuted },
-  badgeGold: { backgroundColor: COLORS.goldMuted },
-  itemBadgeText: { fontSize: 10.5, fontWeight: '800' },
-  arTitle: { fontSize: 14, color: COLORS.textMuted },
-  itemTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text },
-  itemSub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 17 },
-});
+const makeStyles = (COLORS: Palette) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: COLORS.bg },
+    content: { padding: 15, paddingBottom: 32 },
+    title: { fontSize: 22, fontWeight: '800', color: COLORS.text },
+    subtitle: { fontSize: 12.5, color: COLORS.textMuted, marginTop: 3, marginBottom: 14, lineHeight: 18 },
+    searchCard: {
+      backgroundColor: COLORS.card,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      borderRadius: 16,
+      padding: 10,
+      gap: 9,
+      marginBottom: 16,
+    },
+    searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    searchInput: { flex: 1, color: COLORS.text, fontSize: 14, paddingVertical: 6 },
+    searchBtn: {
+      backgroundColor: COLORS.emerald,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    searchBtnText: { color: COLORS.onAccent, fontWeight: '800', fontSize: 12.5 },
+    genreRow: { gap: 6 },
+    genreChip: {
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: COLORS.surfaceElevated,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+    },
+    genreChipActive: { backgroundColor: COLORS.emeraldMuted, borderColor: COLORS.emerald },
+    genreChipText: { fontSize: 11.5, fontWeight: '700', color: COLORS.textMuted },
+    genreChipTextActive: { color: COLORS.emeraldLight },
+    grid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      rowGap: 12,
+    },
+    catCard: {
+      width: '48.2%',
+      borderRadius: 20,
+      borderWidth: 1.5,
+      padding: 15,
+      minHeight: 146,
+      justifyContent: 'space-between',
+    },
+    catIconWrap: {
+      width: 46,
+      height: 46,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 10,
+    },
+    catTitle: { fontSize: 15.5, fontWeight: '800', color: COLORS.text },
+    catSub: { fontSize: 11.8, color: COLORS.textSecondary, marginTop: 3, lineHeight: 16 },
+    catArrowRow: { alignItems: 'flex-end', marginTop: 8 },
+    stateBox: {
+      backgroundColor: COLORS.card,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      borderRadius: 16,
+      padding: 24,
+      alignItems: 'center',
+      gap: 8,
+    },
+    stateText: { fontSize: 13, color: COLORS.textMuted, textAlign: 'center' },
+    resultsWrap: { gap: 10 },
+    resultCard: {
+      backgroundColor: COLORS.card,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      borderRadius: 14,
+      padding: 13,
+      gap: 6,
+    },
+    resultTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    resultRef: { fontSize: 12.5, fontWeight: '800', color: COLORS.goldLight, flex: 1 },
+    resultType: { fontSize: 10, fontWeight: '800', color: COLORS.emeraldLight },
+    resultAr: { fontSize: 16, color: COLORS.text, textAlign: 'right', writingDirection: 'rtl' },
+    resultBody: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 19 },
+  });

@@ -371,6 +371,45 @@ function buildLocalizedReferenceLabels(ref) {
   return labels;
 }
 
+// All 114 Surah names in Bengali (Bangla) for clean native UI localization
+const SURAH_BN_NAMES = [
+  null,
+  'আল-ফাতিহা', 'আল-বাকারা', 'আলে ইমরান', 'আন-নিসা', 'আল-মায়িদাহ', 'আল-আনআম', 'আল-আরাফ', 'আল-আনফাল', 'আত-তাওবাহ', 'ইউনুস',
+  'হুদ', 'ইউসুফ', 'আর-রাদ', 'ইবরাহিম', 'আল-হিজর', 'আন-নাহল', 'আল-ইসরা', 'আল-কাহফ', 'মারিয়াম', 'ত্বা-হা',
+  'আল-আম্বিয়া', 'আল-হাজ্জ', 'আল-মুমিনুন', 'আন-নূর', 'আল-ফুরকান', 'আশ-শুআরা', 'আন-নামল', 'আল-কাসাস', 'আল-আনকাবুত', 'আর-রূম',
+  'লুকমান', 'আস-সাজদাহ', 'আল-আহযাব', 'সাবা', 'ফাতির', 'ইয়াসিন', 'আস-সাফফাত', 'সোয়াদ', 'আয-যুমার', 'গাফির',
+  'ফুসসিলাত', 'আশ-শূরা', 'আয-যুখরুফ', 'আদ-দুখান', 'আল-জাসিয়াহ', 'আল-আহকাফ', 'মুহাম্মাদ', 'আল-ফাতহ', 'আল-হুজুরাত', 'ক্বাফ',
+  'আয-যারিয়াত', 'আত-তূর', 'আন-নাজম', 'আল-ক্বামার', 'আর-রাহমান', 'আল-ওয়াকিয়াহ', 'আল-হাদিদ', 'আল-মুজাদিলাহ', 'আল-হাশর', 'আল-মুমতাহিনাহ',
+  'আস-সাফ', 'আল-জুমুআহ', 'আল-মুনাফিকুন', 'আত-তাগাবুন', 'আত-তালাক', 'আত-তাহরিম', 'আল-মুলক', 'আল-ক্বালাম', 'আল-হাক্কাহ', 'আল-মাআরিজ',
+  'নূহ', 'আল-জিন', 'আল-মুযযাম্মিল', 'আল-মুদ্দাসসির', 'আল-ক্বিয়ামাহ', 'আল-ইনসান', 'আল-মুরসালাত', 'আন-নাবা', 'আন-নাযিয়াত', 'আবাসা',
+  'আত-তাকভির', 'আল-ইনফিতার', 'আল-মুতাফফিফিন', 'আল-ইনশিকাক', 'আল-বুরূজ', 'আত-তারিক', 'আল-আলা', 'আল-গাশিয়াহ', 'আল-ফাজর', 'আল-বালাদ',
+  'আশ-শামস', 'আল-লাইল', 'আদ-দুহা', 'আশ-শারহ', 'আত-তিন', 'আল-আলাক', 'আল-ক্বদর', 'আল-বাইয়্যিনাহ', 'আয-যালযালাহ', 'আল-আদিয়াত',
+  'আল-ক্বারিআহ', 'আত-তাকাসুর', 'আল-আসর', 'আল-হুমাযাহ', 'আল-ফিল', 'কুরাইশ', 'আল-মাউন', 'আল-কাওসার', 'আল-কাফিরুন', 'আন-নাসর',
+  'আল-মাসাদ', 'আল-ইখলাস', 'আল-ফালাক', 'আন-নাস'
+];
+
+const EXTRA_HADITH_BOOK_NAMES = {
+  nawawi40: {
+    en: '40 Hadith an-Nawawi', ar: 'الأربعون النووية', ur: 'اربعین نووی', bn: 'চল্লিশ হাদিস (নববী)',
+    tr: 'Nevevî’nin Kırk Hadisi', uz: 'Imom Navaviy 40 hadisi', fr: 'Les 40 Hadiths de Nawawi',
+    zh: '脑威四十段圣训', 'zh-TW': '腦威四十段聖訓', id: 'Arba’in Nawawi', so: 'Afartanka Xadiis ee Nawawi'
+  },
+  riyad: {
+    en: 'Riyad as-Salihin', ar: 'رياض الصالحين', ur: 'ریاض الصالحین', bn: 'রিয়াদুস সালেহীন',
+    tr: 'Riyâzü’s-Sâlihîn', uz: 'Riyozus solihin', fr: 'Les Jardins des Vertueux',
+    zh: '清廉者的花园', 'zh-TW': '清廉者的花園', id: 'Riyadhus Shalihin', so: 'Riyaadus Saalixiin'
+  },
+  hisn: {
+    en: 'Hisn al-Muslim', ar: 'حصن المسلم', ur: 'حصن المسلم', bn: 'হিসনুল মুসলিম (দোয়া)',
+    tr: 'Hısnü’l-Müslim', uz: 'Hisnul Muslim', fr: 'La Citadelle du Musulman',
+    zh: '穆斯林的堡垒', 'zh-TW': '穆斯林的堡壘', id: 'Hisnul Muslim', so: 'Xisnul Muslim'
+  }
+};
+
+function getSurahBengaliName(surahNumber) {
+  return SURAH_BN_NAMES[Number(surahNumber)] || getSurahEnglishName(surahNumber);
+}
+
 function getSurahEnglishName(surahNumber) {
   const row = SURAH_TABLE[Number(surahNumber)];
   return row ? row[1] : `Surah ${surahNumber}`;
@@ -382,7 +421,7 @@ function getSurahArabicName(surahNumber) {
 }
 
 function getHadithBookName(bookKey, lang = 'en') {
-  const bookMap = HADITH_BOOK_NAMES[bookKey];
+  const bookMap = HADITH_BOOK_NAMES[bookKey] || EXTRA_HADITH_BOOK_NAMES[bookKey];
   if (!bookMap) return bookKey || 'Hadith';
   return bookMap[lang] || bookMap.en;
 }
@@ -390,12 +429,15 @@ function getHadithBookName(bookKey, lang = 'en') {
 module.exports = {
   SUPPORTED_LANGS,
   SURAH_TABLE,
+  SURAH_BN_NAMES,
   HADITH_BOOK_NAMES,
+  EXTRA_HADITH_BOOK_NAMES,
   GRADE_LABELS,
   formatQuranReference,
   formatHadithReference,
   buildLocalizedReferenceLabels,
   getSurahEnglishName,
   getSurahArabicName,
+  getSurahBengaliName,
   getHadithBookName
 };

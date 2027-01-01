@@ -12,23 +12,25 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AiExplainModal, type AiExplainRequestTarget } from '../../../src/components/AiExplainModal';
 import { LanguageModal } from '../../../src/components/LanguageModal';
+import { QuranAudioPlayer } from '../../../src/components/QuranAudioPlayer';
 import { getLanguageOption, isRtlLanguage } from '../../../src/constants/languages';
 import { useTheme, useThemedStyles } from '../../../src/context/ThemeContext';
 import type { Palette } from '../../../src/constants/palettes';
 import { getTextMetrics } from '../../../src/utils/textMetrics';
 import { useApp } from '../../../src/context/AppContext';
-import { useKhutbahAudio } from '../../../src/hooks/useKhutbahAudio';
+import { useT } from '../../../src/i18n/I18nContext';
 import { fetchScriptureCommentary, fetchSurahDetail } from '../../../src/services/api';
-import type { TranscriptSegment } from '../../../src/types/session';
 import type { QuranAyahItem, SurahSummary } from '../../../src/types/superapp';
 
 export default function SurahReaderScreen() {
   const { colors: COLORS } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
-  const { num } = useLocalSearchParams<{ num: string }>();
+  const { num, mode } = useLocalSearchParams<{ num: string; mode?: string }>();
   const surahNum = Number(num) || 1;
-  const { preferences, updatePreferences, recordRecentRead } = useApp();
+  const isTafsirMode = mode === 'tafsir';
+  const { preferences, updatePreferences, recordRecentRead, toggleFavorite, isFavorite } = useApp();
+  const { t } = useT();
 
   const [surah, setSurah] = useState<SurahSummary | null>(null);
   const [ayahs, setAyahs] = useState<QuranAyahItem[]>([]);
@@ -37,24 +39,14 @@ export default function SurahReaderScreen() {
   const [loading, setLoading] = useState(true);
   const [langModalVisible, setLangModalVisible] = useState(false);
   const [aiTarget, setAiTarget] = useState<AiExplainRequestTarget | null>(null);
+  const [activeAudioAyah, setActiveAudioAyah] = useState<number | null>(null);
   const [openTafsir, setOpenTafsir] = useState<Record<number, { loading: boolean; source?: string; text?: string }>>({});
 
   const langOpt = getLanguageOption(preferences.language);
   const rtl = isRtlLanguage(preferences.language);
   const scale = getTextMetrics(preferences.fontSizePx);
-
-  const audioSegments: TranscriptSegment[] = ayahs.map((a, idx) => ({
-    key: `ayah_${a.surah}_${a.ayah}`,
-    seq: a.ayah,
-    arabic: a.ar,
-    translations: { [preferences.language]: a.translation, en: a.en },
-    order: idx,
-  }));
-  const audio = useKhutbahAudio({
-    segments: audioSegments,
-    language: preferences.language,
-    serverUrl: preferences.serverUrl,
-  });
+  const favKey = `quran:${surahNum}`;
+  const fav = isFavorite(favKey);
 
   const loadPage = async (pageNum: number, reset = false) => {
     setLoading(true);
@@ -73,6 +65,11 @@ export default function SurahReaderScreen() {
       setHasMore(res.hasMore);
       setPage(pageNum);
       setAyahs((prev) => (reset ? res.ayahs : [...prev, ...res.ayahs]));
+      if (reset && isTafsirMode && res.ayahs.length > 0) {
+        res.ayahs.slice(0, 3).forEach((ay) => {
+          toggleTafsir(ay);
+        });
+      }
     } catch {
       // Ignore transient error
     } finally {
@@ -139,6 +136,22 @@ export default function SurahReaderScreen() {
         </View>
         <TouchableOpacity
           style={styles.iconBtn}
+          onPress={() =>
+            surah &&
+            toggleFavorite({
+              key: favKey,
+              type: 'quran',
+              id: String(surah.number),
+              title: `${surah.number}. ${surah.localizedName || surah.nameEn}`,
+              subtitle: `${surah.localizedRevelation || surah.revelation} • ${surah.ayahCount} ${t('library.ayahs')}`,
+              arabicTitle: surah.nameAr,
+            })
+          }
+        >
+          <Ionicons name={fav ? 'heart' : 'heart-outline'} size={19} color={fav ? '#f43f5e' : COLORS.textMuted} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.iconBtn}
           onPress={() => router.push({ pathname: '/tools/hifz-coach', params: { surah: String(surahNum) } })}
         >
           <Ionicons name="mic-outline" size={18} color={COLORS.goldLight} />
@@ -172,9 +185,8 @@ export default function SurahReaderScreen() {
             )
           }
           renderItem={({ item }) => {
-            const key = `ayah_${item.surah}_${item.ayah}`;
             const tafsir = openTafsir[item.ayah];
-            const speaking = audio.speakingKey === key;
+            const speaking = activeAudioAyah === item.ayah;
             return (
               <View style={[styles.ayahCard, speaking && styles.ayahCardSpeaking]}>
                 <View style={styles.ayahTop}>
@@ -184,11 +196,8 @@ export default function SurahReaderScreen() {
                     </Text>
                   </View>
                   <View style={styles.actions}>
-                    <TouchableOpacity style={styles.actionBtn} onPress={() => audio.playSingle(key)}>
-                      <Ionicons name={speaking ? 'volume-high' : 'play-outline'} size={14} color={COLORS.goldLight} />
-                    </TouchableOpacity>
                     <TouchableOpacity style={styles.actionBtn} onPress={() => toggleTafsir(item)}>
-                      <Text style={styles.actionText}>Tafsir</Text>
+                      <Text style={styles.actionText}>{t('library.catTafsir')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.actionBtn}
@@ -231,6 +240,24 @@ export default function SurahReaderScreen() {
               </View>
             );
           }}
+        />
+      )}
+
+      {surah && (
+        <QuranAudioPlayer
+          surahNumber={surah.number}
+          surahTitle={surah.localizedName || surah.nameEn}
+          totalAyahs={surah.ayahCount}
+          ayahs={ayahs}
+          language={preferences.language}
+          serverUrl={preferences.serverUrl}
+          onActiveAyahChange={setActiveAudioAyah}
+          onChangeSurah={(next) =>
+            router.replace({
+              pathname: '/library/surah/[num]',
+              params: isTafsirMode ? { num: String(next), mode: 'tafsir' } : { num: String(next) },
+            })
+          }
         />
       )}
 
@@ -314,9 +341,9 @@ const makeStyles = (COLORS: Palette) => StyleSheet.create({
   trText: { color: COLORS.textSecondary },
   rtlText: { textAlign: 'right', writingDirection: 'rtl' },
   tafsirBox: {
-    backgroundColor: 'rgba(7,21,16,0.75)',
+    backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderStrong,
     borderRadius: 12,
     padding: 12,
     gap: 6,

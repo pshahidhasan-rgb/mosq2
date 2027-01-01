@@ -23,6 +23,7 @@ const { LlmGateway } = require('./services/llmGateway');
 const { SubscriptionService } = require('./services/subscriptionService');
 const { AffiliateService } = require('./services/affiliateService');
 const { GeoService } = require('./services/geoService');
+const { WebSearchService } = require('./services/webSearchService');
 const { IslamicLibraryService } = require('./services/islamicLibraryService');
 const { IslamicAiService } = require('./services/islamicAiService');
 const authService = require('./services/authService');
@@ -143,8 +144,9 @@ const llmGateway = new LlmGateway();
 const subscriptionService = new SubscriptionService();
 const affiliateService = new AffiliateService();
 const geoService = new GeoService();
+const webSearchService = new WebSearchService();
 const islamicLibrary = new IslamicLibraryService({ translationService });
-const islamicAi = new IslamicAiService({ llmGateway, islamicLibraryService: islamicLibrary });
+const islamicAi = new IslamicAiService({ llmGateway, islamicLibraryService: islamicLibrary, webSearchService });
 const sonioxService = require('./services/sonioxService');
 const latencyMetrics = require('./services/latencyMetrics');
 
@@ -1163,7 +1165,9 @@ app.get('/api/status', (req, res) => {
       superAppEndpoints: true,
       affiliateSystem: true,
       liveTranslatePersonal: true,
-      geoProxy: true
+      geoProxy: true,
+      researchAssistant: true,
+      universalScanner: true
     },
     sonioxGates: sonioxService.getStatus(),
     latency: latencyMetrics.getSummary(),
@@ -1816,20 +1820,29 @@ app.get('/api/library/hadith/books', (req, res) => {
   return res.json({ success: true, books: islamicLibrary.getHadithBooks(lang) });
 });
 
-app.get('/api/library/hadith/book/:bookId', (req, res) => {
+app.get('/api/library/hadith/book/:bookId', async (req, res) => {
   const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'en';
   const page = Number(req.query.page) || 1;
   const pageSize = Number(req.query.pageSize) || 20;
   const query = typeof req.query.q === 'string' ? req.query.q : '';
-  const data = islamicLibrary.getHadithCollection(req.params.bookId, { page, pageSize, query, lang });
-  if (!data) return res.status(404).json({ error: 'Hadith collection not found' });
-  return res.json({ success: true, ...data });
+  try {
+    const data = await islamicLibrary.getHadithCollection(req.params.bookId, { page, pageSize, query, lang });
+    if (!data) return res.status(404).json({ error: 'Hadith collection not found' });
+    return res.json({ success: true, ...data });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to load Hadith collection' });
+  }
 });
 
-app.get('/api/library/book/:bookId', (req, res) => {
-  const book = islamicLibrary.getCuratedBook(req.params.bookId);
-  if (!book) return res.status(404).json({ error: 'Book not found' });
-  return res.json({ success: true, book });
+app.get('/api/library/book/:bookId', async (req, res) => {
+  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'en';
+  try {
+    const book = await islamicLibrary.getCuratedBook(req.params.bookId, lang);
+    if (!book) return res.status(404).json({ error: 'Book not found' });
+    return res.json({ success: true, book });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to load book' });
+  }
 });
 
 app.post('/api/library/search', async (req, res) => {
@@ -2132,12 +2145,47 @@ app.post('/api/ai/halal-scan', async (req, res) => {
       mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'image/jpeg',
       ingredientsText: typeof body.ingredientsText === 'string' ? body.ingredientsText.slice(0, 3000) : '',
       barcode: typeof body.barcode === 'string' ? body.barcode.trim() : '',
+      userQuery: typeof body.userQuery === 'string' ? body.userQuery.slice(0, 600) : '',
+      enableWebSearch: body.enableWebSearch !== false,
       madhhab: body.madhhab || 'general',
       language: body.language || 'en'
     });
     return res.json({ success: true, ...result, entitlement: quota.entitlement });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Halal analysis failed' });
+  }
+});
+
+// AI Islamic Research & Study Assistant (unlimited during testing)
+app.post('/api/ai/research', async (req, res) => {
+  if (!allowScriptureRequest(req, 30)) {
+    return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+  }
+  const body = req.body || {};
+  try {
+    const result = await islamicAi.askResearch({
+      query: typeof body.query === 'string' ? body.query : '',
+      history: Array.isArray(body.history) ? body.history : [],
+      focus: typeof body.focus === 'string' ? body.focus : 'all',
+      madhhab: body.madhhab || 'general',
+      language: body.language || 'en'
+    });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return res.status(400).json({ success: false, error: err.message || 'Research request failed' });
+  }
+});
+
+// Invite a Friend QR Code generator (real scannable QR PNG data URL)
+app.get('/api/invite/qr', async (req, res) => {
+  try {
+    const rawCode = typeof req.query.code === 'string' ? req.query.code.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) : '';
+    const baseInvite = 'https://mishkah-apk.187.52.124.4.sslip.io/';
+    const inviteUrl = rawCode ? `${baseInvite}?ref=${encodeURIComponent(rawCode)}` : baseInvite;
+    const dataUrl = await QRCode.toDataURL(inviteUrl, { width: 320, margin: 1, color: { dark: '#0b1f17', light: '#ffffff' } });
+    return res.json({ success: true, inviteUrl, dataUrl });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Could not generate QR code' });
   }
 });
 
@@ -2617,7 +2665,9 @@ wss.on('connection', (ws, req) => {
           currentSession.sourceLanguage = sourceLang;
         }
         if (sonioxService.isConfigured()) {
-          sonioxService.setSourceLanguage(targetSessionId, sourceLang);
+          sonioxService.setSourceLanguage(targetSessionId, sourceLang, {
+            isPersonal: Boolean(currentSession && currentSession.isPersonal)
+          });
         }
         sessionManager.broadcastToSession(targetSessionId, {
           type: 'SOURCE_LANGUAGE_CHANGED',

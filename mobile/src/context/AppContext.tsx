@@ -4,12 +4,14 @@ import {
   addRecentMosque,
   getOrCreateClientId,
   loadCachedEntitlement,
+  loadFavorites,
   loadMadhhab,
   loadPrayerSettings,
   loadPreferences,
   loadRecentMosques,
   loadRecentReads,
   loadSavedKhutbahs,
+  persistFavorites,
   persistRecentReads,
   persistSavedKhutbahs,
   saveCachedEntitlement,
@@ -26,6 +28,7 @@ import { DEFAULT_PRAYER_SETTINGS } from '../utils/prayerTimes';
 import { CURRENT_ONBOARDING_VERSION } from '../utils/prefsMigration';
 import { clampFontPx } from '../utils/textMetrics';
 import type {
+  FavoriteItem,
   RecentMosque,
   RecentRead,
   SavedKhutbah,
@@ -90,6 +93,9 @@ interface AppContextValue {
   recordRecentMosque: (mosque: { id: string; mosqueName: string; serverUrl: string }) => Promise<void>;
   recentReads: RecentRead[];
   recordRecentRead: (item: Omit<RecentRead, 'openedAt'>) => Promise<void>;
+  favorites: FavoriteItem[];
+  toggleFavorite: (item: Omit<FavoriteItem, 'addedAt'>) => Promise<void>;
+  isFavorite: (key: string) => boolean;
   savedKhutbahs: SavedKhutbah[];
   saveKhutbah: (payload: {
     sessionId: string;
@@ -111,6 +117,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [entitlement, setEntitlement] = useState<Entitlement>(FALLBACK_ENTITLEMENT);
   const [recentMosques, setRecentMosques] = useState<RecentMosque[]>([]);
   const [recentReads, setRecentReads] = useState<RecentRead[]>([]);
+  const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
   const [savedKhutbahs, setSavedKhutbahs] = useState<SavedKhutbah[]>([]);
 
   const prefsRef = useRef<UserPreferences>(DEFAULT_PREFERENCES);
@@ -124,18 +131,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadPreferences(),
       loadRecentMosques(),
       loadRecentReads(),
+      loadFavorites(),
       loadSavedKhutbahs(),
       loadPrayerSettings(),
       loadMadhhab(),
       loadCachedEntitlement(),
       getOrCreateClientId(),
-    ]).then(([prefs, recents, reads, saved, pSettings, mCode, cachedEnt, cid]) => {
+    ]).then(([prefs, recents, reads, favs, saved, pSettings, mCode, cachedEnt, cid]) => {
       if (!mounted) return;
       prefsRef.current = prefs;
       prayerRef.current = pSettings;
       setPreferences(prefs);
       setRecentMosques(recents);
       setRecentReads(reads);
+      setFavorites(favs);
       setSavedKhutbahs(saved);
       setPrayerSettings(pSettings);
       setMadhhab(mCode);
@@ -270,6 +279,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const toggleFavorite = useCallback(async (item: Omit<FavoriteItem, 'addedAt'>) => {
+    setFavorites((prev) => {
+      const exists = prev.some((f) => f.key === item.key);
+      const next = exists
+        ? prev.filter((f) => f.key !== item.key)
+        : [{ ...item, addedAt: Date.now() }, ...prev];
+      persistFavorites(next);
+      return next;
+    });
+  }, []);
+
+  const isFavorite = useCallback(
+    (key: string) => favorites.some((f) => f.key === key),
+    [favorites]
+  );
+
   const saveKhutbah = useCallback(
     async (payload: {
       sessionId: string;
@@ -325,6 +350,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         recordRecentMosque,
         recentReads,
         recordRecentRead,
+        favorites,
+        toggleFavorite,
+        isFavorite,
         savedKhutbahs,
         saveKhutbah,
         deleteSavedKhutbah,

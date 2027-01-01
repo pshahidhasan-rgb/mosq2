@@ -85,15 +85,23 @@ function ThemedStack() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="live-mosques" />
         <Stack.Screen name="session/[id]" />
-        <Stack.Screen name="saved/[id]" />
-        <Stack.Screen name="scan" />
         <Stack.Screen name="saved" />
+        <Stack.Screen name="saved/translations" />
+        <Stack.Screen name="saved/favorites" />
+        <Stack.Screen name="saved/[id]" />
+        <Stack.Screen name="invite" />
+        <Stack.Screen name="scan" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="paywall" />
         <Stack.Screen name="library/quran" />
+        <Stack.Screen name="library/tafsir" />
+        <Stack.Screen name="library/category/[id]" />
         <Stack.Screen name="library/surah/[num]" />
         <Stack.Screen name="library/hadith/[book]" />
         <Stack.Screen name="library/book/[id]" />
+        <Stack.Screen name="ai/mufti" />
+        <Stack.Screen name="ai/debater" />
+        <Stack.Screen name="ai/research" />
         <Stack.Screen name="tools/halal-scanner" />
         <Stack.Screen name="tools/zakat" />
         <Stack.Screen name="tools/hifz-coach" />

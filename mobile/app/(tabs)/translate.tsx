@@ -405,7 +405,7 @@ export default function TranslateTabScreen() {
                           }
                         >
                           <Ionicons name="sparkles-outline" size={13} color={COLORS.emeraldLight} />
-                          <Text style={styles.smallBtnText}>AI Explain</Text>
+                          <Text style={styles.smallBtnText}>{t('card.aiExplain')}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity style={styles.smallBtn} onPress={handleCopyTyped}>
                           <Ionicons name="copy-outline" size={13} color={COLORS.emeraldLight} />
@@ -428,7 +428,7 @@ export default function TranslateTabScreen() {
           {/* Floating ↓ Latest pill (matches #jump-latest in public/join.html) */}
           {scrolledUp && live.cards.length > 0 && (
             <TouchableOpacity style={styles.jumpLatestBtn} onPress={scrollToLatest} activeOpacity={0.85}>
-              <Text style={styles.jumpLatestText}>↓ Latest</Text>
+              <Text style={styles.jumpLatestText}>{t('card.latest')}</Text>
             </TouchableOpacity>
           )}
         </View>

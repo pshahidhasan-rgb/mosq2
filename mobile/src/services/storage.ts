@@ -3,7 +3,7 @@ import { DEFAULT_SERVER_URL } from '../constants/theme';
 import { DEFAULT_PRAYER_SETTINGS } from '../utils/prayerTimes';
 import { migratePreferences } from '../utils/prefsMigration';
 import { FONT_PX_DEFAULT } from '../utils/textMetrics';
-import type { RecentMosque, RecentRead, SavedKhutbah, UserPreferences } from '../types/session';
+import type { FavoriteItem, RecentMosque, RecentRead, SavedAiChat, SavedKhutbah, UserPreferences } from '../types/session';
 import type { Entitlement, MadhhabCode, PrayerSettings } from '../types/superapp';
 
 const KEYS = {
@@ -11,6 +11,8 @@ const KEYS = {
   RECENT_MOSQUES: 'noorpath_mobile_recent_mosques_v1',
   SAVED_KHUTBAHS: 'noorpath_mobile_saved_khutbahs_v1',
   RECENT_READS: 'noorpath_mobile_recent_reads_v1',
+  FAVORITES: 'noorpath_mobile_favorites_v1',
+  AI_HISTORY_PREFIX: 'noorpath_ai_history_v1_',
   CLIENT_ID: 'noorpath_mobile_client_id_v1',
   PRAYER_SETTINGS: 'noorpath_mobile_prayer_settings_v1',
   MADHHAB: 'noorpath_mobile_madhhab_v1',
@@ -191,5 +193,37 @@ export async function loadRecentReads(): Promise<RecentRead[]> {
 export async function persistRecentReads(items: RecentRead[]): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.RECENT_READS, JSON.stringify(items.slice(0, 8)));
+  } catch {}
+}
+
+export async function loadFavorites(): Promise<FavoriteItem[]> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.FAVORITES);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function persistFavorites(items: FavoriteItem[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.FAVORITES, JSON.stringify(items.slice(0, 200)));
+  } catch {}
+}
+
+export async function loadAiHistory(tool: 'mufti' | 'debater' | 'research'): Promise<SavedAiChat[]> {
+  try {
+    const raw = await AsyncStorage.getItem(`${KEYS.AI_HISTORY_PREFIX}${tool}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveAiHistory(tool: 'mufti' | 'debater' | 'research', chats: SavedAiChat[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(`${KEYS.AI_HISTORY_PREFIX}${tool}`, JSON.stringify(chats.slice(0, 25)));
   } catch {}
 }

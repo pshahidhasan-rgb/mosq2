@@ -123,6 +123,78 @@ export class KhutbahAudioController {
     }
   }
 
+  public async playRemoteUrl(
+    url: string,
+    activeKey: string
+  ): Promise<'finished' | 'cancelled' | 'error'> {
+    const clean = (url || '').trim();
+    if (!clean) return 'error';
+    const myToken = ++this.playToken;
+    this.cleanupActivePlayback();
+    this.onStateChange({ isPlaying: true, isLoading: true, activeKey });
+
+    try {
+      if (Platform.OS === 'web') {
+        if (typeof Audio === 'undefined') return 'error';
+        return await new Promise((resolve) => {
+          if (myToken !== this.playToken) {
+            resolve('cancelled');
+            return;
+          }
+          const audio = new Audio(clean);
+          this.webAudio = audio;
+          this.onStateChange({ isPlaying: true, isLoading: false, activeKey });
+          const finish = (outcome: 'finished' | 'error') => {
+            audio.onended = null;
+            audio.onerror = null;
+            resolve(myToken !== this.playToken ? 'cancelled' : outcome);
+          };
+          audio.onended = () => finish('finished');
+          audio.onerror = () => finish('error');
+          audio.play().catch(() => finish('error'));
+        });
+      }
+
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { createAudioPlayer, setAudioModeAsync } = require('expo-audio');
+      try {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+          shouldPlayInBackground: true,
+          interruptionMode: 'duckOthers',
+        });
+      } catch {}
+      if (myToken !== this.playToken) return 'cancelled';
+
+      return await new Promise((resolve) => {
+        const player = createAudioPlayer({ uri: clean }, { updateInterval: 200 });
+        this.nativePlayer = player;
+        this.onStateChange({ isPlaying: true, isLoading: false, activeKey });
+
+        let settled = false;
+        const sub = player.addListener(
+          'playbackStatusUpdate',
+          (status: { didJustFinish?: boolean; error?: string | null }) => {
+            if (settled) return;
+            if (status.error) {
+              settled = true;
+              sub.remove();
+              resolve(myToken !== this.playToken ? 'cancelled' : 'error');
+            } else if (status.didJustFinish) {
+              settled = true;
+              sub.remove();
+              resolve(myToken !== this.playToken ? 'cancelled' : 'finished');
+            }
+          }
+        );
+        player.play();
+      });
+    } catch {
+      return myToken !== this.playToken ? 'cancelled' : 'error';
+    }
+  }
+
   private async playOnWeb(
     buffer: ArrayBuffer,
     token: number,

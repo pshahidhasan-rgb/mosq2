@@ -8,6 +8,7 @@ import {
 } from '../constants/languages';
 import type { Palette } from '../constants/palettes';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import { useT } from '../i18n/I18nContext';
 import { fetchAiExplanation, fetchScriptureCommentary } from '../services/api';
 import type { CommentaryResponse, TranscriptSegment } from '../types/session';
 import { normForCompare, pickSegmentText } from '../utils/segmentHelpers';
@@ -57,6 +58,7 @@ export function TranscriptCard({
 
   const { colors: COLORS } = useTheme();
   const styles = useThemedStyles(makeStyles);
+  const { t } = useT();
   const scale = getTextMetrics(fontSize);
   const rtl = isRtlLanguage(language);
   const mainText = pickSegmentText(segment, language);
@@ -167,7 +169,7 @@ export function TranscriptCard({
           {isSpeaking && (
             <View style={styles.playingPill}>
               <Ionicons name="volume-high" size={11} color={COLORS.emeraldLight} />
-              <Text style={styles.playingPillText}>Playing</Text>
+              <Text style={styles.playingPillText}>{t('card.playing')}</Text>
             </View>
           )}
         </View>
@@ -185,7 +187,7 @@ export function TranscriptCard({
             }
           >
             <Ionicons name="sparkles-outline" size={12} color={COLORS.emeraldLight} />
-            <Text style={styles.actionPillText}>AI Explain</Text>
+            <Text style={styles.actionPillText}>{t('card.aiExplain')}</Text>
           </TouchableOpacity>
 
           {(isSelected || isSpeaking) && (
@@ -199,7 +201,7 @@ export function TranscriptCard({
                 color={isSpeaking ? COLORS.emeraldLight : COLORS.goldLight}
               />
               <Text style={[styles.playCardText, isSpeaking && styles.playCardTextActive]}>
-                {isSpeaking ? 'Stop' : 'Play card'}
+                {isSpeaking ? t('card.stop') : t('card.playCard')}
               </Text>
             </TouchableOpacity>
           )}
@@ -216,7 +218,7 @@ export function TranscriptCard({
           rtl && styles.rtlText,
         ]}
       >
-        {mainText || 'Translating…'}
+        {mainText || t('card.translating')}
       </Text>
 
       {/* Divider + Original Text (Arabic RTL or non-Arabic source speech) */}
@@ -287,7 +289,7 @@ export function TranscriptCard({
               {commentaryLoading ? (
                 <View style={styles.drawerLoading}>
                   <ActivityIndicator size="small" color={COLORS.emerald} />
-                  <Text style={styles.drawerLoadingText}>Searching authentic books…</Text>
+                  <Text style={styles.drawerLoadingText}>{t('card.searchingBooks')}</Text>
                 </View>
               ) : commentaryError ? (
                 <TouchableOpacity onPress={loadCommentary}>
@@ -334,12 +336,12 @@ export function TranscriptCard({
                     disabled={simpleLoading}
                   >
                     <Ionicons name="sparkles" size={13} color={COLORS.emeraldLight} />
-                    <Text style={styles.simpleInsideBtnText}>Explain Simply with AI</Text>
+                    <Text style={styles.simpleInsideBtnText}>{t('card.explainSimple')}</Text>
                   </TouchableOpacity>
 
                   {simpleOpen && (
                     <View style={styles.simpleBox}>
-                      <Text style={styles.simpleBoxHeader}>✨ SIMPLE AI EXPLANATION</Text>
+                      <Text style={styles.simpleBoxHeader}>✨ {t('card.simpleHeader')}</Text>
                       {simpleLoading ? (
                         <ActivityIndicator size="small" color={COLORS.emerald} />
                       ) : (

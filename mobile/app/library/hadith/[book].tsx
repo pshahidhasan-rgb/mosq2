@@ -86,7 +86,7 @@ export default function HadithReaderScreen() {
     setOpenSharh({});
     loadHadiths(1, '', true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookId, preferences.serverUrl]);
+  }, [bookId, preferences.serverUrl, preferences.language]);
 
   const toggleSharh = async (item: HadithEntry) => {
     if (openSharh[item.number]) {
@@ -229,7 +229,7 @@ export default function HadithReaderScreen() {
                       { fontSize: metrics.body, lineHeight: metrics.lineHeight },
                     ]}
                   >
-                    {item.en}
+                    {item.translated || item.en}
                   </Text>
 
                   {sharh && (

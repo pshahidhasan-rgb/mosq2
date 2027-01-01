@@ -1,204 +1,124 @@
 import React from 'react';
-import { Alert, FlatList, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { getLanguageOption } from '../src/constants/languages';
-import { useTheme, useThemedStyles } from '../src/context/ThemeContext';
 import type { Palette } from '../src/constants/palettes';
 import { useApp } from '../src/context/AppContext';
-import { formatSavedDate } from '../src/utils/segmentHelpers';
+import { useTheme, useThemedStyles } from '../src/context/ThemeContext';
+import { useT } from '../src/i18n/I18nContext';
 
-export default function SavedScreen() {
+export default function SavedHubScreen() {
   const { colors: COLORS } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
-  const { savedKhutbahs, deleteSavedKhutbah } = useApp();
+  const { savedKhutbahs, favorites } = useApp();
+  const { t } = useT();
 
-  const confirmDelete = (id: string, mosqueName: string) => {
-    if (Platform.OS === 'web') {
-      deleteSavedKhutbah(id);
-      return;
-    }
-    Alert.alert('Remove Saved Khutbah?', `Delete saved notes for ${mosqueName}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => deleteSavedKhutbah(id) },
-    ]);
-  };
+  const cards = [
+    {
+      route: '/saved/translations',
+      icon: 'mic-outline',
+      title: t('saved.translationsCard'),
+      sub: t('saved.translationsCardSub'),
+      count: savedKhutbahs.length,
+      accent: COLORS.emerald,
+      bg: COLORS.emeraldMuted,
+    },
+    {
+      route: '/saved/favorites',
+      icon: 'heart-outline',
+      title: t('saved.favoritesCard'),
+      sub: t('saved.favoritesCardSub'),
+      count: favorites.length,
+      accent: '#f43f5e',
+      bg: 'rgba(244, 63, 94, 0.14)',
+    },
+  ];
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-          <Ionicons name="chevron-back" size={20} color={COLORS.emeraldLight} />
-          <Text style={{ color: COLORS.emeraldLight, fontSize: 13.5, fontWeight: '700' }}>Back</Text>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <Ionicons name="chevron-back" size={22} color={COLORS.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>Saved Khutbahs</Text>
-        <Text style={styles.subtitle}>Read offline anytime with scripture references</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>{t('saved.hubTitle')}</Text>
+          <Text style={styles.sub}>{t('saved.hubSub')}</Text>
+        </View>
       </View>
 
-      {savedKhutbahs.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <View style={styles.emptyIcon}>
-            <Ionicons name="bookmark-outline" size={34} color={COLORS.emeraldLight} />
-          </View>
-          <Text style={styles.emptyTitle}>No Saved Khutbahs Yet</Text>
-          <Text style={styles.emptyBody}>
-            While listening to a live Khutbah, tap the bookmark icon in the header to save all translated cards and references offline.
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={savedKhutbahs}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => {
-            const lang = getLanguageOption(item.language);
-            const refCount = item.segments.filter((s) => Boolean(s.reference)).length;
-            return (
-              <TouchableOpacity
-                style={styles.card}
-                activeOpacity={0.82}
-                onPress={() =>
-                  router.push({
-                    pathname: '/saved/[id]',
-                    params: { id: item.id },
-                  })
-                }
-              >
-                <View style={styles.cardTop}>
-                  <View style={styles.pillRow}>
-                    <View style={styles.pill}>
-                      <Text style={styles.pillText}>
-                        {lang.flag} {lang.name}
-                      </Text>
-                    </View>
-                    <View style={styles.pill}>
-                      <Text style={styles.pillText}>{item.segments.length} cards</Text>
-                    </View>
-                    {refCount > 0 && (
-                      <View style={[styles.pill, styles.pillGold]}>
-                        <Text style={[styles.pillText, styles.pillTextGold]}>
-                          {refCount} scripture
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-
-                  <TouchableOpacity
-                    onPress={() => confirmDelete(item.id, item.mosqueName)}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  >
-                    <Ionicons name="trash-outline" size={18} color={COLORS.textMuted} />
-                  </TouchableOpacity>
-                </View>
-
-                <Text style={styles.mosqueName}>{item.mosqueName}</Text>
-                <Text style={styles.savedDate}>{formatSavedDate(item.savedAt)}</Text>
-              </TouchableOpacity>
-            );
-          }}
-        />
-      )}
+      <ScrollView contentContainerStyle={styles.content}>
+        {cards.map((c) => (
+          <TouchableOpacity
+            key={c.route}
+            style={styles.card}
+            activeOpacity={0.84}
+            onPress={() => router.push(c.route as any)}
+          >
+            <View style={[styles.iconBox, { backgroundColor: c.bg }]}>
+              <Ionicons name={c.icon as any} size={24} color={c.accent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle}>{c.title}</Text>
+              <Text style={styles.cardSub}>{c.sub}</Text>
+            </View>
+            <View style={styles.countPill}>
+              <Text style={styles.countText}>{c.count}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
-const makeStyles = (COLORS: Palette) => StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-  },
-  header: {
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-  },
-  title: {
-    fontSize: 21,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  subtitle: {
-    fontSize: 13,
-    color: COLORS.textMuted,
-    marginTop: 2,
-  },
-  emptyBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 32,
-    gap: 12,
-  },
-  emptyIcon: {
-    width: 68,
-    height: 68,
-    borderRadius: 20,
-    backgroundColor: COLORS.emeraldMuted,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  emptyBody: {
-    fontSize: 13.5,
-    color: COLORS.textMuted,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  listContent: {
-    padding: 16,
-    gap: 12,
-  },
-  card: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 16,
-    padding: 15,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  pillRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  pill: {
-    backgroundColor: COLORS.emeraldMuted,
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-  },
-  pillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: COLORS.emeraldLight,
-  },
-  pillGold: {
-    backgroundColor: COLORS.goldMuted,
-  },
-  pillTextGold: {
-    color: COLORS.goldLight,
-  },
-  mosqueName: {
-    fontSize: 16.5,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  savedDate: {
-    fontSize: 12.5,
-    color: COLORS.textMuted,
-    marginTop: 4,
-  },
-});
+const makeStyles = (COLORS: Palette) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: COLORS.bg },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      backgroundColor: COLORS.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: COLORS.border,
+    },
+    backBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
+      backgroundColor: COLORS.fillSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    title: { fontSize: 18, fontWeight: '800', color: COLORS.text },
+    sub: { fontSize: 12, color: COLORS.textMuted },
+    content: { padding: 16, gap: 12 },
+    card: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 13,
+      backgroundColor: COLORS.card,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      borderRadius: 18,
+      padding: 16,
+    },
+    iconBox: { width: 48, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+    cardTitle: { fontSize: 16, fontWeight: '800', color: COLORS.text },
+    cardSub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 17 },
+    countPill: {
+      minWidth: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: COLORS.fillSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 8,
+    },
+    countText: { fontSize: 12.5, fontWeight: '800', color: COLORS.text },
+  });

@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { getLanguageOption } from '../constants/languages';
 import type { Palette } from '../constants/palettes';
 import { useTheme, useThemedStyles } from '../context/ThemeContext';
+import { useT } from '../i18n/I18nContext';
 
 interface AudioPlayerBarProps {
   isPlaying: boolean;
@@ -30,6 +31,7 @@ export function AudioPlayerBar({
 }: AudioPlayerBarProps) {
   const { colors: COLORS } = useTheme();
   const styles = useThemedStyles(makeStyles);
+  const { t } = useT();
   const langOpt = getLanguageOption(language);
 
   const barAnims = useRef(BAR_HEIGHTS.map(() => new Animated.Value(0.35))).current;
@@ -52,23 +54,23 @@ export function AudioPlayerBar({
     return undefined;
   }, [isPlaying, barAnims]);
 
-  let title = 'Listen from Start';
-  let subtitle = `Neural voice • ${langOpt.name}`;
+  let title = t('card.listenFromStart');
+  let subtitle = `${t('card.neuralVoice')} • ${langOpt.name}`;
 
   if (isLoading) {
-    title = currentCardNumber ? `Preparing Card #${currentCardNumber}…` : 'Loading Studio Voice…';
-    subtitle = `${langOpt.name} neural voice`;
+    title = currentCardNumber ? t('card.speakingCard', { n: currentCardNumber }) : t('common.loading');
+    subtitle = `${t('card.neuralVoice')} • ${langOpt.name}`;
   } else if (isPlaying && currentCardNumber) {
-    title = `Speaking Card #${currentCardNumber}`;
-    subtitle = `Playing queue • ${langOpt.name}`;
+    title = t('card.speakingCard', { n: currentCardNumber });
+    subtitle = `${t('card.playing')} • ${langOpt.name}`;
   } else if (selectedCardNumber) {
-    title = `Play from Card #${selectedCardNumber}`;
-    subtitle = `Tap ▶ to start from #${selectedCardNumber} • ${langOpt.name}`;
+    title = t('card.playFromCard', { n: selectedCardNumber });
+    subtitle = `${langOpt.name}`;
   } else if (hasSegments) {
-    title = 'Listen from Start';
-    subtitle = `Tap ▶ to play all from Card #1 • ${langOpt.name}`;
+    title = t('card.listenFromStart');
+    subtitle = `${t('card.tapPlayAll')} • ${langOpt.name}`;
   } else {
-    subtitle = `Waiting for cards • ${langOpt.name}`;
+    subtitle = `${t('card.waitingCards')} • ${langOpt.name}`;
   }
 
   return (
@@ -111,7 +113,7 @@ export function AudioPlayerBar({
           onPress={onClearSelection}
           activeOpacity={0.78}
         >
-          <Text style={styles.resetStartText}>From #1</Text>
+          <Text style={styles.resetStartText}>{t('card.fromFirst')}</Text>
         </TouchableOpacity>
       )}
 

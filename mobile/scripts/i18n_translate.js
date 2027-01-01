@@ -63,6 +63,7 @@ async function translateBatch(llm, targetName, entriesObj) {
     '- Keep brand name "NoorPath" unchanged (or natural transliteration where needed alongside NoorPath).',
     '- Keep Arabic verse line "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ" unchanged.',
     '- Use natural, concise mobile UI phrasing that fits buttons/tabs.',
+    '- STRICT SCRIPT PURITY: Output ONLY the target language script (plus brand name NoorPath and the Arabic verse line). Never mix Hindi/Devanagari into Bengali or Urdu, and never mix Bengali into Urdu or any other language.',
     '- Preserve Islamic terms naturally (Salah, Zakat, Hadith, Qur’an, Tafsir, Hanafi, Shafi’i, Maliki, Hanbali, Qibla, Musafir).',
   ].join('\n');
 

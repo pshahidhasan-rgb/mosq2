@@ -103,7 +103,7 @@ export function LiveCardList({
         <View style={styles.emptyIconWrap}>
           <Image source={NOORPATH_ICON} style={styles.emptyIcon} resizeMode="cover" />
         </View>
-        <Text style={styles.emptyTitle}>Real-Time Translation Cards</Text>
+        <Text style={styles.emptyTitle}>{t('card.emptyTitle')}</Text>
         <Text style={styles.emptyText}>{t('translate.emptyCards')}</Text>
       </View>
     );
@@ -150,7 +150,7 @@ export function LiveCardList({
               rtl && styles.rtlText,
             ]}
           >
-            {cleanLiveTrans || 'Translating…'}
+            {cleanLiveTrans || t('card.translating')}
             {!!cleanLiveTrans && (
               <Animated.Text style={[styles.cursor, { opacity: cursorAnim }]}>
                 {' ▍'}
@@ -196,7 +196,7 @@ export function LiveCardList({
               />
             ))}
           </View>
-          <Text style={styles.listeningText}>Listening…</Text>
+          <Text style={styles.listeningText}>{t('card.listening')}</Text>
         </View>
       )}
 
@@ -204,7 +204,7 @@ export function LiveCardList({
         <View style={styles.disclaimerRow}>
           <Ionicons name="information-circle-outline" size={13} color={COLORS.textSubtle} />
           <Text style={styles.disclaimerText}>
-            Translations are made by AI in real time and may contain mistakes. For religious rulings, ask a scholar.
+            {t('card.disclaimer')}
           </Text>
         </View>
       )}

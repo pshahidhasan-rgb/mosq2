@@ -10,18 +10,18 @@ import { useT } from '../../src/i18n/I18nContext';
 
 export default function MoreScreen() {
   const router = useRouter();
-  const { entitlement, savedKhutbahs } = useApp();
+  const { entitlement, savedKhutbahs, favorites } = useApp();
   const { colors: COLORS } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const { t } = useT();
 
+  const totalSaved = savedKhutbahs.length + favorites.length;
+
   const toolItems = [
-    { route: '/live-mosques', icon: 'radio-outline', title: t('more.liveMosquesTitle'), sub: t('more.liveMosquesSub'), gold: false },
-    { route: '/tools/halal-scanner', icon: 'scan-outline', title: t('more.halalTitle'), sub: t('more.halalSub'), gold: false },
+    { route: '/invite', icon: 'ticket-outline', title: t('more.inviteTitle'), sub: t('more.inviteSub'), gold: true },
+    { route: '/saved', icon: 'bookmarks-outline', title: t('saved.hubTitle'), sub: t('more.savedSub'), gold: false, count: totalSaved },
     { route: '/tools/hifz-coach', icon: 'school-outline', title: t('more.hifzTitle'), sub: t('more.hifzSub'), gold: true },
-    { route: '/tools/zakat', icon: 'calculator-outline', title: t('more.zakatTitle'), sub: t('more.zakatSub'), gold: true },
-    { route: '/scan', icon: 'qr-code-outline', title: t('more.scanTitle'), sub: t('more.scanSub'), gold: false },
-    { route: '/saved', icon: 'bookmarks-outline', title: t('more.savedTitle'), sub: t('more.savedSub'), gold: false },
+    { route: '/tools/zakat', icon: 'calculator-outline', title: t('more.zakatTitle'), sub: t('more.zakatSub'), gold: false },
     { route: '/settings', icon: 'settings-outline', title: t('more.settingsTitle'), sub: t('more.settingsSub'), gold: false },
   ];
 
@@ -72,7 +72,7 @@ export default function MoreScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowTitle}>
                   {item.title}
-                  {item.route === '/saved' && savedKhutbahs.length > 0 ? ` (${savedKhutbahs.length})` : ''}
+                  {item.count ? ` (${item.count})` : ''}
                 </Text>
                 <Text style={styles.rowSub}>{item.sub}</Text>
               </View>
@@ -102,10 +102,7 @@ const makeStyles = (COLORS: Palette) =>
       padding: 15,
       marginBottom: 16,
     },
-    proCardActive: {
-      backgroundColor: COLORS.emeraldMuted,
-      borderColor: COLORS.emerald,
-    },
+    proCardActive: { backgroundColor: COLORS.emeraldMuted, borderColor: COLORS.emerald },
     proIcon: {
       width: 46,
       height: 46,
@@ -116,7 +113,7 @@ const makeStyles = (COLORS: Palette) =>
     },
     proTitle: { fontSize: 15.5, fontWeight: '800', color: COLORS.text },
     proSub: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 17 },
-    list: { gap: 9 },
+    list: { gap: 10 },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
